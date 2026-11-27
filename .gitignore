@@ -1,0 +1,36 @@
+# 构建产物
+build/
+cmake-build-debug/
+cmake-build-release/
+Debug/
+Release/
+*.o
+*.d
+*.obj
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.launch
+*.bak
+
+# IDE
+.idea/
+.vscode/
+.settings/
+*.ioc.bak
+*.uvguix.*
+*.uvoptx
+*.uvprojx
+
+# 临时文件
+*.zip
+*.rar
+*.7z
+*~
+.DS_Store
+Thumbs.db
+
+# 编译数据库
+compile_commands.json
