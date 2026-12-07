@@ -1,0 +1,6 @@
+#ifndef ARM_BSP_UART_DISPATCH_H
+#define ARM_BSP_UART_DISPATCH_H
+
+/* 机械臂串口分发: USART1 LoRa 9600, USART3 舵机 115200 */
+
+#endif /* ARM_BSP_UART_DISPATCH_H */

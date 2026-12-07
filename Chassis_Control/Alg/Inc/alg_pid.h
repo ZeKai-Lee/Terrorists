@@ -14,7 +14,7 @@ typedef struct {
 
     //运行状态变量
     float set;//期望值
-    float fdb;//反馈值（feedback）
+    float fdb;//反馈值
 
     //计算过程变量
     float out;//总输出量
