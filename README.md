@@ -25,11 +25,23 @@ feat/xxx ──PR──> original（初版基线）──验证稳定──> mai
 
 ```
 Terrorists/
-├── shijuemokuai/        视觉通信模块
-├── Chassis_Control/     底盘控制模块
-├── Arm/                 机械臂控制模块
-└── lora/                LoRa 通信模块
+├── Chassis_Arm_Combined/   整车整合工程（底盘 + 机械臂，比赛主工程）
+├── shijuemokuai/           视觉通信模块
+├── Chassis_Control/        底盘控制模块（单模块）
+├── Arm/                    机械臂控制模块（单模块）
+└── lora/                   LoRa 通信模块
 ```
+
+### `Chassis_Arm_Combined/` — 整车整合工程（比赛主工程）
+
+底盘 + 机械臂合并在**同一块 STM32F103RCTx** 上运行的完整工程，是实际参赛烧录的版本。底盘与机械臂共用一路 LoRa 遥控链路，`app_robot.c` 统一调度两者的 10ms 任务。
+
+- 运行模式：`ROBOT_MODE_MANUAL`（LoRa 同时控制底盘与机械臂）、`ROBOT_MODE_AUTO_MISSION`（全流程循迹 + 终点自动张爪）、`ROBOT_MODE_TRACK_DEBUG`（分阶段循迹调试）
+- `Alg/` — `alg_mecanum` 麦轮逆解、`alg_pid` PID、`alg_track` 灰度循迹、`alg_vision` 视觉帧解析
+- `App/` — `app_robot.c/h` 整车总控、`app_auto_track` 自动循迹、`app_arm` 机械臂动作、`app_track_debug` 调试、`app_config.h` 整车参数
+- `Bsp/` — `bsp_motor`、`bsp_grayscale`、`bsp_uart3`（舵机总线）、`bsp_uart_dispatch`（USART1 LoRa / USART3 舵机分发）、`bsp_vision`
+- `Drv/` — `drv_motor`、`drv_grayscale`、`drv_servo`（总线舵机协议）、`drv_Lora`
+- 工程文件：`Chassis_Control.ioc` / `CMakeLists.txt` / `STM32F103RCTX_FLASH.ld`
 
 ### `shijuemokuai/` — 视觉通信模块
 
@@ -71,7 +83,7 @@ Terrorists/
 
 ## 编译与烧录
 
-三个模块都是 **STM32F103 + CMake** 工程（`Arm/` 目前只含代码层，需并入舵机总线工程编译）：
+各工程均为 **STM32F103 + CMake** 工程。`Chassis_Arm_Combined/` 与 `Chassis_Control/` 是可直接打开编译的完整工程；`Arm/` 只含代码层，需并入舵机总线工程编译：
 
 - **STM32CubeMX / STM32CubeIDE**：打开各目录下的 `.ioc` 文件
 - **CLion**：直接打开含 `CMakeLists.txt` 的目录
