@@ -1,5 +1,6 @@
 #include "alg_pid.h"
 
+/** @brief 初始化位置式 PID 参数与限幅并清零状态 */
 void PID_Init(PID_Typedef *pid, float max_out, float max_iout, float kp, float ki, float kd)
 {
     pid->Kp = kp;
@@ -10,11 +11,11 @@ void PID_Init(PID_Typedef *pid, float max_out, float max_iout, float kp, float k
     PID_Reset(pid);
 }
 
+/** @brief 位置式 PID 单拍计算，带积分限幅与总输出限幅 */
 float PID_Calc(PID_Typedef *pid, float fdb, float set)
 {
     pid->set = set;
     pid->fdb = fdb;
-
     pid->error[1] = pid->error[0];
     pid->error[0] = pid->set - pid->fdb;
 
@@ -22,17 +23,22 @@ float PID_Calc(PID_Typedef *pid, float fdb, float set)
     pid->Iout += pid->Ki * pid->error[0];
     pid->Dout = pid->Kd * (pid->error[0] - pid->error[1]);
 
-    if (pid->Iout > pid->max_iout) pid->Iout = pid->max_iout;
-    else if (pid->Iout < -pid->max_iout) pid->Iout = -pid->max_iout;
+    if (pid->Iout > pid->max_iout) {
+        pid->Iout = pid->max_iout;
+    } else if (pid->Iout < -pid->max_iout) {
+        pid->Iout = -pid->max_iout;
+    }
 
     pid->out = pid->Pout + pid->Iout + pid->Dout;
-
-    if (pid->out > pid->max_out) pid->out = pid->max_out;
-    else if (pid->out < -pid->max_out) pid->out = -pid->max_out;
-
+    if (pid->out > pid->max_out) {
+        pid->out = pid->max_out;
+    } else if (pid->out < -pid->max_out) {
+        pid->out = -pid->max_out;
+    }
     return pid->out;
 }
 
+/** @brief 清空 PID 积分和历史误差 */
 void PID_Reset(PID_Typedef *pid)
 {
     pid->out = 0.0f;

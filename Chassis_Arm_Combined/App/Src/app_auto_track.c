@@ -1,248 +1,301 @@
 #include "app_auto_track.h"
+#include "app_config.h"
+#include "bsp_vision.h"
 #include "drv_grayscale.h"
 #include "drv_motor.h"
+#include <stdlib.h>
 #include <string.h>
 
-static AutoTrack_Side_e s_side = APP_AUTO_TRACK_DEFAULT_SIDE;
-static AutoTrack_Route_e s_route = APP_AUTO_TRACK_DEFAULT_ROUTE;
+#define MM(x)               ((x) * TRACK_DEFAULT_PULSES_PER_MM)
+#define CIRC_LEN_MM         503.0f
+#define TUNNEL_GAP_MM       450.0f
+#define DASHED_BLIND_VX     WHEEL_RPM_TO_CNT(115.0f)
+
+static const float routeMinMm[3] = {1520.0f, 1310.0f, 1300.0f};
+static AutoTrack_Side_e curSide = APP_AUTO_TRACK_DEFAULT_SIDE;
+static AutoTrack_Route_e curRoute = APP_AUTO_TRACK_DEFAULT_ROUTE;
+static Track_Config_t baseCfg;
 
 static struct {
     AutoTrack_State_e state;
-    float total_p, state_p, circ_p, circ_yaw, since_turn_p, curve_ff;
-    int32_t ref_err;
-    uint8_t fork_cnt, junc_cnt, exit_armed, fork_seen, turns, prev_busy, lost_cnt, guard_on;
-    Track_Dashed_State_t dashed;
-} s;
+    float stateP, circP, circYaw, sinceTurnP, curveFf, gapP;
+    int32_t refErr;
+    uint8_t forkCnt, juncCnt, exitArmed, forkSeen, turns, prevBusy, lostCnt, guardOn;
+    uint8_t inBlank, gapCnt, blankCnt, lineCnt, tBarCnt;
+} st;
 
-static float absf(float v) { return (v >= 0.0f) ? v : -v; }
-static int32_t abs_i32(int32_t v) { return (v >= 0) ? v : -v; }
-static float clampf(float v, float lo, float hi) { return (v < lo) ? lo : ((v > hi) ? hi : v); }
-static float mm2p(float mm, const App_AutoTrack_Config_t *cfg) { return mm * cfg->pulses_per_mm; }
-static float p2mm(float p, const App_AutoTrack_Config_t *cfg) { return p / cfg->pulses_per_mm; }
-
-static void set_state(AutoTrack_State_e next) {
-    s.state = next;
-    s.state_p = 0.0f;
-    s.fork_cnt = 0U;
-    s.junc_cnt = 0U;
-    s.lost_cnt = 0U;
-    s.curve_ff = 0.0f;
-    s.ref_err = 0;
+static float clampf(float v, float lo, float hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
 }
 
-static void enter_tunnel(const App_AutoTrack_Config_t *cfg) {
+/* 连续满足 cond 达到 need 拍返回 1，否则清零 */
+static uint8_t debounce(uint8_t cond, uint8_t *cnt, uint8_t need)
+{
+    if (!cond) {
+        *cnt = 0U;
+        return 0U;
+    }
+    if (*cnt < need)
+        (*cnt)++;
+    return *cnt >= need;
+}
+
+static void set_state(AutoTrack_State_e next)
+{
+    st.state = next;
+    st.stateP = 0.0f;
+    st.forkCnt = 0U;
+    st.juncCnt = 0U;
+    st.lostCnt = 0U;
+    st.curveFf = 0.0f;
+    st.refErr = 0;
+}
+
+static void enter_tunnel(void)
+{
     Alg_Track_Reset();
-    s.turns = 0U;
-    s.prev_busy = 0U;
-    s.since_turn_p = mm2p(cfg->tunnel_corner_min_gap_mm, cfg);
+    st.turns = 0U;
+    st.prevBusy = 0U;
+    st.sinceTurnP = MM(TUNNEL_GAP_MM);
     set_state(AUTO_STATE_TO_TUNNEL);
 }
 
-/* S 弯多线干扰抑制：单遍扫描连通簇，选与 ref_err 最近的簇 */
-static uint8_t pick_cluster(uint8_t mask, int32_t ref_err) {
+/** @brief S 弯多线滤波：把压线探头拆成连续几段，只留离上次偏差最近的那一段 */
+static uint8_t pick_cluster(uint8_t mask, int32_t refErr)
+{
     static const int32_t pos[GRAYSCALE_CH_NUM] = {-430, -150, 0, 150, 430};
-    uint8_t best = mask, best_cnt = 0U, has_best = 0U, cur = 0U, cnt = 0U;
-    int32_t best_dist = 0, best_abs = 0, sum = 0;
+    uint8_t best = mask, i = 0U;
+    int32_t bestScore = 100000000;
 
-    for (uint8_t i = 0U; i <= GRAYSCALE_CH_NUM; i++) {
-        uint8_t bit = (i < GRAYSCALE_CH_NUM) ? (uint8_t)(1U << (4U - i)) : 0U;
-        if (bit && (mask & bit)) {
+    while (i < GRAYSCALE_CH_NUM) {
+        uint8_t cur = 0U, cnt = 0U;
+        int32_t sum = 0;
+        while (i < GRAYSCALE_CH_NUM) {
+            uint8_t bit = (uint8_t)(1U << (4U - i));
+            if ((mask & bit) == 0U)
+                break;
             cur |= bit;
             sum += pos[i];
             cnt++;
-        } else if (cnt > 0U) {
-            int32_t e = -(sum / (int32_t)cnt);
-            int32_t d = abs_i32(e - ref_err);
-            int32_t a = abs_i32(e);
-            if (!has_best || d < best_dist || (d == best_dist && a < best_abs) ||
-                (d == best_dist && a == best_abs && cnt > best_cnt)) {
-                best = cur;
-                best_dist = d;
-                best_abs = a;
-                best_cnt = cnt;
-                has_best = 1U;
-            }
-            cur = 0U;
-            sum = 0;
-            cnt = 0U;
+            i++;
+        }
+        if (cnt == 0U) {
+            i++;
+            continue;
+        }
+        int32_t err = -(sum / (int32_t)cnt);
+        /* 优先离 refErr 近，其次离中心近，再其次压线探头多 */
+        int32_t score = abs(err - refErr) * 10000 + abs(err) * 10 - (int32_t)cnt;
+        if (score < bestScore) {
+            bestScore = score;
+            best = cur;
         }
     }
     return best;
 }
 
-static uint8_t is_circ_junc(uint8_t mask, uint8_t inner, uint8_t outer) {
-    if ((mask & inner) && (mask & outer))
+/* 内外两侧同时见线，或 5 路探头出现两段分离的黑线，说明踩到圆环分岔口 */
+static uint8_t is_circ_junc(uint8_t mask, uint8_t inner, uint8_t outer)
+{
+    uint8_t segs = 0U, prev = 0U;
+    if ((mask & inner) != 0U && (mask & outer) != 0U)
         return 1U;
-    uint8_t m = mask;
-    while (m && !(m & 1U))
-        m >>= 1U;
-    return (m & (m + 1U)) != 0U;
+    for (uint8_t i = 0U; i < GRAYSCALE_CH_NUM; i++) {
+        uint8_t on = (mask >> i) & 1U;
+        if (on != 0U && prev == 0U)
+            segs++;
+        prev = on;
+    }
+    return segs >= 2U;
 }
 
-static uint8_t filter_circ(uint8_t mask, uint8_t keep_inner, uint8_t inner, uint8_t outer) {
-    if (keep_inner) {
-        if (!is_circ_junc(mask, inner, outer) || !(mask & inner))
+/** @brief 圆环分岔滤波：绕圈时只留内侧圆弧，准备出圆时只留外侧切线 */
+static uint8_t filter_circ(uint8_t mask, uint8_t keepInner, uint8_t inner, uint8_t outer)
+{
+    uint8_t hasInner = (mask & inner) != 0U;
+    uint8_t hasOuter = (mask & outer) != 0U;
+    if (keepInner) {
+        if (!hasInner || !is_circ_junc(mask, inner, outer))
             return mask;
-        return !(mask & GRAYSCALE_BIT_M) ? (uint8_t)(mask & inner) : (uint8_t)(mask & (uint8_t)(~outer));
+        if ((mask & GRAYSCALE_BIT_M) == 0U)
+            return (uint8_t)(mask & inner);
+        return (uint8_t)(mask & (uint8_t)(~outer));
     }
     uint8_t tangent = (uint8_t)(mask & (GRAYSCALE_BIT_M | outer));
-    if ((mask & inner) && ((mask & outer) || is_circ_junc(mask, inner, outer)) && tangent)
+    if (!hasInner || tangent == 0U)
+        return mask;
+    if (hasOuter || is_circ_junc(mask, inner, outer))
         return tangent;
     return mask;
 }
 
-static void set_circ_cfg(Track_Config_t *scfg, float base_rpm, float min_rpm, int32_t kp, int32_t kd) {
-    scfg->base_vx = clampf(WHEEL_RPM_TO_CNT(base_rpm), 0.0f, scfg->max_speed);
-    scfg->min_vx = clampf(WHEEL_RPM_TO_CNT(min_rpm), 0.0f, scfg->base_vx);
+static void set_circ_cfg(Track_Config_t *scfg, float baseRpm, float minRpm, int32_t kp, int32_t kd)
+{
+    scfg->base_vx = clampf(WHEEL_RPM_TO_CNT(baseRpm), 0.0f, scfg->max_speed);
+    scfg->min_vx = clampf(WHEEL_RPM_TO_CNT(minRpm), 0.0f, scfg->base_vx);
     scfg->kp_milli = kp;
     scfg->kd_milli = kd;
     scfg->sharp_turn_en = 0U;
     scfg->loss_recover_en = 0U;
 }
 
-void Alg_Track_Dashed_Get_Default_Config(Track_Dashed_Cfg_t *cfg) {
-    *cfg = (Track_Dashed_Cfg_t){
-        .blind_vx = WHEEL_RPM_TO_CNT(115.0f),
-        .blank_confirm_ticks = 2U, .line_confirm_ticks = 2U, .t_bar_confirm_ticks = 2U,
-        .min_gap_pulses = 60.0f * TRACK_DEFAULT_PULSES_PER_MM,
-        .max_blind_pulses = 320.0f * TRACK_DEFAULT_PULSES_PER_MM,
-        .target_gaps = 2U, .stop_on_t_bar = 1U
-    };
-}
-
-void Alg_Track_Dashed_Init(Track_Dashed_State_t *st) { memset(st, 0, sizeof(*st)); }
-
-uint8_t Alg_Track_Is_T_Bar(uint8_t mask, uint8_t active_cnt) {
-    return active_cnt >= 4U || (mask & (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_R2)) == (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_R2);
-}
-
-uint8_t Alg_Track_Dashed_Step(Track_Dashed_State_t *st, const Track_Dashed_Cfg_t *dcfg,
-                              const Track_Config_t *tcfg, uint8_t mask, uint8_t active_cnt,
-                              float fwd_delta, float turn_delta, Track_Output_t *out) {
-    if (st->done) {
-        *out = (Track_Output_t){ .state = TRACK_STATE_BLIND_STRAIGHT };
-        return 1U;
-    }
-    st->t_bar_cnt = (dcfg->stop_on_t_bar && st->gap_cnt >= dcfg->target_gaps && Alg_Track_Is_T_Bar(mask, active_cnt))
-                        ? (uint8_t)(st->t_bar_cnt + 1U) : 0U;
-    if (st->t_bar_cnt >= dcfg->t_bar_confirm_ticks) {
-        st->t_bar_seen = 1U;
-        st->done = 1U;
+/** @brief 虚线段单拍控制：有线按 PD 走，全白直线盲走计数，过两段空白遇 ⊥ 停车 */
+static uint8_t step_dashed(uint8_t mask, uint8_t activeCnt, float fwdDelta, float turnDelta,
+                           Track_Config_t *scfg, Track_Output_t *out)
+{
+    uint8_t bothEnds = (mask & (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_R2)) == (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_R2);
+    uint8_t isBar = (activeCnt >= 4U || bothEnds);
+    if (debounce(st.gapCnt >= 2U && isBar, &st.tBarCnt, 2U)) {
         *out = (Track_Output_t){ .state = TRACK_STATE_FOLLOW };
         return 1U;
     }
-    if (!st->in_blank) {
-        Track_Config_t seg = *tcfg;
-        seg.sharp_turn_en = 0U;
-        seg.loss_recover_en = 0U;
-        Alg_Track_Step(mask, fwd_delta, turn_delta, &seg, out);
-        st->blank_cnt = (active_cnt == 0U) ? (uint8_t)(st->blank_cnt + 1U) : 0U;
-        if (st->blank_cnt >= dcfg->blank_confirm_ticks) {
-            st->in_blank = 1U;
-            st->blank_cnt = 0U;
-            st->current_gap_pulses = 0.0f;
-            *out = (Track_Output_t){ .vx = dcfg->blind_vx, .state = TRACK_STATE_BLIND_STRAIGHT };
+    if (!st.inBlank) {
+        scfg->sharp_turn_en = 0U;
+        scfg->loss_recover_en = 0U;
+        Alg_Track_Step(mask, fwdDelta, turnDelta, scfg, out);
+        if (debounce(activeCnt == 0U, &st.blankCnt, 2U)) {
+            st.inBlank = 1U;
+            st.blankCnt = 0U;
+            st.gapP = 0.0f;
+            *out = (Track_Output_t){ .vx = DASHED_BLIND_VX, .state = TRACK_STATE_BLIND_STRAIGHT };
         }
         return 0U;
     }
-    st->current_gap_pulses += fwd_delta;
-    *out = (Track_Output_t){ .vx = dcfg->blind_vx, .state = TRACK_STATE_BLIND_STRAIGHT };
-    if (st->current_gap_pulses >= dcfg->max_blind_pulses) {
-        st->done = 1U;
+    st.gapP += fwdDelta;
+    *out = (Track_Output_t){ .vx = DASHED_BLIND_VX, .state = TRACK_STATE_BLIND_STRAIGHT };
+    if (st.gapP >= MM(320.0f)) {
         out->vx = 0.0f;
         return 1U;
     }
-    st->line_cnt = (active_cnt > 0U) ? (uint8_t)(st->line_cnt + 1U) : 0U;
-    if (st->line_cnt >= dcfg->line_confirm_ticks) {
-        if (st->current_gap_pulses >= dcfg->min_gap_pulses) {
-            st->gap_cnt++;
-            st->last_gap_pulses = st->current_gap_pulses;
-        }
-        st->in_blank = 0U;
-        st->line_cnt = 0U;
+    if (debounce(activeCnt > 0U, &st.lineCnt, 2U)) {
+        if (st.gapP >= MM(60.0f))
+            st.gapCnt++;
+        st.inBlank = 0U;
+        st.lineCnt = 0U;
         Alg_Track_Reset();
     }
     return 0U;
 }
 
-void App_AutoTrack_Get_Default_Config(App_AutoTrack_Config_t *cfg) {
-    *cfg = (App_AutoTrack_Config_t){
-        .side = APP_AUTO_TRACK_DEFAULT_SIDE, .route = APP_AUTO_TRACK_DEFAULT_ROUTE,
-        .pulses_per_mm = TRACK_DEFAULT_PULSES_PER_MM,
-        .start_to_fork_min_mm = 40.0f, .fork_confirm_ticks = 2U, .fork_cross_skip_mm = 60.0f,
-        .route_to_approach_min_mm = {1520.0f, 1310.0f, 1300.0f},
-        .circle_speed_rpm = 96.0f, .circle_vy_gain = 0.06f, .circle_approach_max_mm = 150.0f,
-        .circle_circumference_mm = 503.0f, .circle_inner_guard_mm = 20.0f,
-        .circle_exit_min_ratio = 1.35f, .circle_exit_max_ratio = 2.00f,
-        .circle_exit_min_yaw_pulses = 7100.0f, .circle_exit_commit_mm = 90.0f,
-        .tunnel_corner_min_gap_mm = 450.0f, .to_tunnel_fallback_max_mm = 1650.0f,
-        .dark_tunnel_blind_ticks = 8U
-    };
-    Alg_Track_Get_Default_Config(&cfg->track_cfg);
-    Alg_Track_Dashed_Get_Default_Config(&cfg->dashed_cfg);
-}
-
-void App_AutoTrack_Init(const App_AutoTrack_Config_t *cfg) {
+/** @brief 初始化自动循迹模块并设置场边与默认路线 */
+void App_AutoTrack_Init(AutoTrack_Side_e side, AutoTrack_Route_e route)
+{
+    Alg_Track_Get_Default_Config(&baseCfg);
     App_AutoTrack_Reset();
-    s_side = (cfg && cfg->side <= AUTO_TRACK_SIDE_BLUE) ? cfg->side : APP_AUTO_TRACK_DEFAULT_SIDE;
-    s_route = (cfg && cfg->route >= AUTO_TRACK_ROUTE_1 && cfg->route <= AUTO_TRACK_ROUTE_3) ? cfg->route : APP_AUTO_TRACK_DEFAULT_ROUTE;
+    curSide = APP_AUTO_TRACK_DEFAULT_SIDE;
+    curRoute = APP_AUTO_TRACK_DEFAULT_ROUTE;
+    App_AutoTrack_Set_Side(side);
+    App_AutoTrack_Set_Route(route);
 }
 
-void App_AutoTrack_Reset(void) {
-    memset(&s, 0, sizeof(s));
-    s.state = APP_AUTO_TRACK_START_STATE;
+void App_AutoTrack_Reset(void)
+{
+    memset(&st, 0, sizeof(st));
+    st.state = APP_AUTO_TRACK_START_STATE;
     Alg_Track_Reset();
-    Alg_Track_Dashed_Init(&s.dashed);
 }
 
-void App_AutoTrack_Set_Side(AutoTrack_Side_e side) { if (side <= AUTO_TRACK_SIDE_BLUE) s_side = side; }
-void App_AutoTrack_Set_Route(AutoTrack_Route_e route) { if (route >= AUTO_TRACK_ROUTE_1 && route <= AUTO_TRACK_ROUTE_3) s_route = route; }
-AutoTrack_State_e App_AutoTrack_Get_State(void) { return s.state; }
-uint8_t App_AutoTrack_Is_Finished(void) { return s.state == AUTO_STATE_FINISH_STOP; }
+void App_AutoTrack_Set_Side(AutoTrack_Side_e side) { if (side <= AUTO_TRACK_SIDE_BLUE) curSide = side; }
+void App_AutoTrack_Set_Route(AutoTrack_Route_e r) { if (r >= AUTO_TRACK_ROUTE_1 && r <= AUTO_TRACK_ROUTE_3) curRoute = r; }
+AutoTrack_Route_e App_AutoTrack_Get_Route(void) { return curRoute; }
+AutoTrack_State_e App_AutoTrack_Get_State(void) { return st.state; }
 
-void App_AutoTrack_Step_10ms(uint8_t mask, uint8_t active_cnt, float fwd_delta, float turn_delta,
-                             const App_AutoTrack_Config_t *cfg, App_AutoTrack_Output_t *out) {
-    uint8_t inner_left = (s_side == AUTO_TRACK_SIDE_RED);
-    uint8_t inner = inner_left ? (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_L1) : (GRAYSCALE_BIT_R2 | GRAYSCALE_BIT_R1);
-    uint8_t outer = inner_left ? (GRAYSCALE_BIT_R2 | GRAYSCALE_BIT_R1) : (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_L1);
-    int8_t ccw = inner_left ? 1 : -1;
-    uint8_t eff_mask = mask, ridx = (uint8_t)(s_route - 1U);
-    Track_Config_t scfg = cfg->track_cfg;
-    Track_Output_t tout;
-    float vy_cmd = 0.0f;
+/**
+ * @brief 自动阶段视觉挂接点：起步按车牌选路线，出圆切红绿灯模式，隧道遇红黄灯停等
+ * @return 1 表示红黄灯暂停底盘，0 表示正常放行
+ */
+uint8_t App_AutoTrack_VisionStep(void)
+{
+    uint8_t hold = 0U;
+#if (VISION_AUTO_HOOKS != 0U)
+    VisionFrame_t vis;
+    uint8_t stage = bsp_vision_get_stage();
+    bsp_vision_get_filtered(stage, &vis);
 
-    s.total_p += fwd_delta;
-    s.state_p += fwd_delta;
-
-    switch (s.state) {
-    case AUTO_STATE_LEAVE_START: {
-        uint8_t fork = active_cnt >= 4U || (mask & (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R2)) ==
-                                           (GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R2);
-        scfg.sharp_turn_en = 0U;
-        s.fork_cnt = (s.state_p >= mm2p(cfg->start_to_fork_min_mm, cfg) && fork) ? (uint8_t)(s.fork_cnt + 1U) : 0U;
-        if (s.fork_cnt >= cfg->fork_confirm_ticks) {
-            s.fork_seen = 1U;
-            set_state(AUTO_STATE_FORK_DISPATCH);
-            if (s_route != AUTO_TRACK_ROUTE_2)
-                Alg_Track_Start_Turn((s_route == AUTO_TRACK_ROUTE_1) ? ccw : (int8_t)(-ccw),
-                                     scfg.corner_advance_pulses, scfg.blind_turn_pulses);
+    /* 1. 起步段：收到车牌号 1/2/3 自动切换支路 */
+    if (st.state == AUTO_STATE_LEAVE_START) {
+        if (vis.plate >= AUTO_TRACK_ROUTE_1 && vis.plate <= AUTO_TRACK_ROUTE_3)
+            curRoute = (AutoTrack_Route_e)vis.plate;
+    }
+    /* 2. 出圆进隧道前：切到红绿灯识别模式 */
+    if (stage == 1U) {
+        if (st.state == AUTO_STATE_CIRCLE_EXIT || st.state == AUTO_STATE_TO_TUNNEL) {
+            bsp_vision_set_stage(2U);
+            for (uint8_t i = 0U; i < 3U; i++)
+                bsp_vision_send_cmd(2U);
         }
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
+    }
+    /* 3. 隧道段：红灯(1)或黄灯(3)暂停前进 */
+    if (st.state == AUTO_STATE_TO_TUNNEL) {
+        if (vis.light == 1U || vis.light == 3U)
+            hold = 1U;
+    }
+#endif
+    return hold;
+}
+
+/**
+ * @brief 比赛全流程自动循迹状态机，10ms 调用一次
+ * 按 起步->三岔->支路->入圆->绕圆->出圆->隧道->虚线->终点停车 推进。
+ */
+void App_AutoTrack_Step_10ms(uint8_t mask, uint8_t activeCnt, float fwdDelta, float turnDelta,
+                             App_AutoTrack_Output_t *out)
+{
+    uint8_t innerLeft = (curSide == AUTO_TRACK_SIDE_RED);
+    uint8_t inner = GRAYSCALE_BIT_R2 | GRAYSCALE_BIT_R1;
+    uint8_t outer = GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_L1;
+    int8_t ccw = -1;
+    uint8_t effMask = mask;
+    Track_Config_t scfg = baseCfg;
+    Track_Output_t tout;
+    float vyCmd = 0.0f;
+
+    if (innerLeft) {
+        inner = GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_L1;
+        outer = GRAYSCALE_BIT_R2 | GRAYSCALE_BIT_R1;
+        ccw = 1;
+    }
+    st.stateP += fwdDelta;
+
+    switch (st.state) {
+    case AUTO_STATE_LEAVE_START: {
+        uint8_t tri = GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R2;
+        uint8_t hitFork = (activeCnt >= 4U || (mask & tri) == tri);
+        scfg.sharp_turn_en = 0U;
+        if (debounce(hitFork && st.stateP >= MM(40.0f), &st.forkCnt, 2U)) {
+            st.forkSeen = 1U;
+            set_state(AUTO_STATE_FORK_DISPATCH);
+            if (curRoute == AUTO_TRACK_ROUTE_1)
+                Alg_Track_Start_Turn(ccw, scfg.corner_advance_pulses, scfg.blind_turn_pulses);
+            else if (curRoute == AUTO_TRACK_ROUTE_3)
+                Alg_Track_Start_Turn((int8_t)(-ccw), scfg.corner_advance_pulses, scfg.blind_turn_pulses);
+        }
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
         break;
     }
+
     case AUTO_STATE_FORK_DISPATCH:
-        if (s_route == AUTO_TRACK_ROUTE_2) {
+        if (curRoute == AUTO_TRACK_ROUTE_2) {
+            uint8_t mid = (uint8_t)(mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
             scfg.sharp_turn_en = 0U;
-            if (mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1))
-                eff_mask = (uint8_t)(mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
+            if (mid != 0U)
+                effMask = mid;
         }
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        if ((s_route == AUTO_TRACK_ROUTE_2) ? (s.state_p >= mm2p(cfg->fork_cross_skip_mm, cfg)) : !Alg_Track_Is_Busy())
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        if (curRoute == AUTO_TRACK_ROUTE_2) {
+            if (st.stateP >= MM(60.0f))
+                set_state(AUTO_STATE_ROUTE_BRANCH);
+        } else if (!Alg_Track_Is_Busy()) {
             set_state(AUTO_STATE_ROUTE_BRANCH);
+        }
         break;
+
     case AUTO_STATE_ROUTE_BRANCH:
-        if (s_route == AUTO_TRACK_ROUTE_3) {
-            eff_mask = pick_cluster(mask, s.ref_err);
+        if (curRoute == AUTO_TRACK_ROUTE_3) {
+            effMask = pick_cluster(mask, st.refErr);
             scfg.base_vx = WHEEL_RPM_TO_CNT(62.0f);
             scfg.min_vx = WHEEL_RPM_TO_CNT(12.0f);
             scfg.recover_vw = WHEEL_RPM_TO_CNT(62.0f);
@@ -250,148 +303,163 @@ void App_AutoTrack_Step_10ms(uint8_t mask, uint8_t active_cnt, float fwd_delta, 
             scfg.kd_milli = 60;
             scfg.sharp_turn_en = 0U;
         }
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        if (s_route == AUTO_TRACK_ROUTE_3) {
-            if (eff_mask)
-                s.ref_err = tout.err;
-            if (tout.state == TRACK_STATE_FOLLOW) {
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        if (curRoute == AUTO_TRACK_ROUTE_3) {
+            if (effMask != 0U)
+                st.refErr = tout.err;
+            if (tout.state != TRACK_STATE_FOLLOW) {
+                st.curveFf = 0.0f;
+            } else {
                 if (tout.err == 0)
-                    s.curve_ff *= 0.85f;
-                else if ((tout.err > 0 && s.curve_ff < 0.0f) || (tout.err < 0 && s.curve_ff > 0.0f))
-                    s.curve_ff = 0.0f;
+                    st.curveFf *= 0.85f;
+                else if ((float)tout.err * st.curveFf < 0.0f)
+                    st.curveFf = 0.0f;
                 else
-                    s.curve_ff = clampf(s.curve_ff + (float)tout.err * 0.0018f, -WHEEL_RPM_TO_CNT(22.0f), WHEEL_RPM_TO_CNT(26.0f));
-                tout.vw = clampf(tout.vw + s.curve_ff, -WHEEL_RPM_TO_CNT(95.0f), WHEEL_RPM_TO_CNT(95.0f));
-            } else
-                s.curve_ff = 0.0f;
+                    st.curveFf = clampf(st.curveFf + (float)tout.err * 0.0018f,
+                                        -WHEEL_RPM_TO_CNT(22.0f), WHEEL_RPM_TO_CNT(26.0f));
+                tout.vw = clampf(tout.vw + st.curveFf, -WHEEL_RPM_TO_CNT(95.0f), WHEEL_RPM_TO_CNT(95.0f));
+            }
         }
-        if (!Alg_Track_Is_Busy() && s.state_p >= mm2p(cfg->route_to_approach_min_mm[ridx], cfg))
+        if (!Alg_Track_Is_Busy() && st.stateP >= MM(routeMinMm[curRoute - 1U]))
             set_state(AUTO_STATE_CIRCLE_APPROACH);
         break;
+
     case AUTO_STATE_CIRCLE_APPROACH: {
-        uint8_t cusp = inner_left ? GRAYSCALE_BIT_L2 : GRAYSCALE_BIT_R2;
+        uint8_t cusp = GRAYSCALE_BIT_R2;
+        if (innerLeft)
+            cusp = GRAYSCALE_BIT_L2;
         set_circ_cfg(&scfg, 80.0f, 24.0f, 48, 24);
         scfg.loss_recover_en = 1U;
-        if ((mask & cusp) && (mask & (GRAYSCALE_BIT_M | outer)))
-            eff_mask = (uint8_t)(mask & (uint8_t)(~cusp));
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        s.junc_cnt = (s.state_p >= mm2p(70.0f, cfg) && is_circ_junc(eff_mask, inner, outer)) ? (uint8_t)(s.junc_cnt + 1U) : 0U;
-        if (s.junc_cnt >= 2U || s.state_p >= mm2p(cfg->circle_approach_max_mm, cfg)) {
-            s.guard_on = (s.junc_cnt >= 2U);
-            s.circ_p = 0.0f;
-            s.circ_yaw = 0.0f;
-            s.exit_armed = 0U;
+        if ((mask & cusp) != 0U && (mask & (GRAYSCALE_BIT_M | outer)) != 0U)
+            effMask = (uint8_t)(mask & (uint8_t)(~cusp));
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        uint8_t hitJunc = debounce(st.stateP >= MM(70.0f) && is_circ_junc(effMask, inner, outer), &st.juncCnt, 2U);
+        if (hitJunc || st.stateP >= MM(150.0f)) {
+            st.guardOn = hitJunc;
+            st.circP = 0.0f;
+            st.circYaw = 0.0f;
+            st.exitArmed = 0U;
             set_state(AUTO_STATE_CIRCLE_LOOP);
         }
         break;
     }
-    case AUTO_STATE_CIRCLE_LOOP: {
-        s.circ_p += fwd_delta;
-        s.circ_yaw += (float)ccw * turn_delta;
-        if (s.circ_p >= mm2p(cfg->circle_circumference_mm * cfg->circle_exit_min_ratio, cfg) &&
-            s.circ_yaw >= cfg->circle_exit_min_yaw_pulses)
-            s.exit_armed = 1U;
-        if (!s.exit_armed) {
-            if (!s.guard_on || s.circ_p >= mm2p(cfg->circle_inner_guard_mm, cfg))
-                eff_mask = filter_circ(mask, 1U, inner, outer);
+
+    case AUTO_STATE_CIRCLE_LOOP:
+        st.circP += fwdDelta;
+        st.circYaw += (float)ccw * turnDelta;
+        if (st.circP >= MM(CIRC_LEN_MM * 1.35f) && st.circYaw >= 7100.0f)
+            st.exitArmed = 1U;
+        if (!st.exitArmed) {
+            if (!st.guardOn || st.circP >= MM(20.0f))
+                effMask = filter_circ(mask, 1U, inner, outer);
         } else {
-            eff_mask = filter_circ(mask, 0U, inner, outer);
-            s.junc_cnt = (mask & outer) ? (uint8_t)(s.junc_cnt + 1U) : 0U;
-            if (s.junc_cnt >= 2U)
+            effMask = filter_circ(mask, 0U, inner, outer);
+            if (debounce((mask & outer) != 0U, &st.juncCnt, 2U))
                 set_state(AUTO_STATE_CIRCLE_EXIT);
-            else if (s.circ_p >= mm2p(cfg->circle_circumference_mm * cfg->circle_exit_max_ratio, cfg))
-                enter_tunnel(cfg);
+            else if (st.circP >= MM(CIRC_LEN_MM * 2.00f))
+                enter_tunnel();
         }
-        set_circ_cfg(&scfg, cfg->circle_speed_rpm, 44.0f, 53, 0);
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        if (active_cnt == 0U) {
+        set_circ_cfg(&scfg, 96.0f, 44.0f, 53, 0);
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        if (activeCnt == 0U) {
             tout.vx = WHEEL_RPM_TO_CNT(18.0f);
-            tout.vw = (tout.last_valid_err >= 0 ? 1.0f : -1.0f) * scfg.recover_vw;
+            tout.vw = -scfg.recover_vw;
+            if (tout.last_valid_err >= 0)
+                tout.vw = scfg.recover_vw;
         } else {
-            float rp = mm2p(45.0f, cfg);
-            float scale = (s.circ_p < rp) ? (s.circ_p / rp) : 1.0f;
-            tout.vw = clampf(tout.vw + (float)ccw * WHEEL_RPM_TO_CNT(s.exit_armed ? 35.0f : 65.0f) * scale,
+            float scale = clampf(st.circP / MM(45.0f), 0.0f, 1.0f);
+            float ffRpm = 65.0f;
+            if (st.exitArmed)
+                ffRpm = 35.0f;
+            tout.vw = clampf(tout.vw + (float)ccw * WHEEL_RPM_TO_CNT(ffRpm) * scale,
                              -scfg.max_speed, scfg.max_speed);
         }
-        vy_cmd = clampf(tout.vw * cfg->circle_vy_gain, -cfg->track_cfg.max_speed * 0.5f, cfg->track_cfg.max_speed * 0.5f);
+        vyCmd = clampf(tout.vw * 0.06f, -baseCfg.max_speed * 0.5f, baseCfg.max_speed * 0.5f);
         break;
-    }
+
     case AUTO_STATE_CIRCLE_EXIT:
-        eff_mask = filter_circ(mask, 0U, inner, outer);
-        set_circ_cfg(&scfg, cfg->circle_speed_rpm, 40.0f, 55, 16);
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        if (active_cnt == 0U) {
+        effMask = filter_circ(mask, 0U, inner, outer);
+        set_circ_cfg(&scfg, 96.0f, 40.0f, 55, 16);
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        if (activeCnt == 0U) {
             tout.vx = scfg.min_vx;
             tout.vw = 0.0f;
         }
-        if (s.state_p >= mm2p(cfg->circle_exit_commit_mm, cfg))
-            enter_tunnel(cfg);
+        if (st.stateP >= MM(90.0f))
+            enter_tunnel();
         break;
+
     case AUTO_STATE_TO_TUNNEL: {
-        uint8_t busy_now, force_str = 0U;
-        float gs = mm2p(320.0f, cfg), ds = mm2p(650.0f, cfg), ge = mm2p(1180.0f, cfg);
-        s.since_turn_p += fwd_delta;
+        uint8_t busyNow = 0U, forceStr = 0U;
+        st.sinceTurnP += fwdDelta;
         scfg.base_vx = WHEEL_RPM_TO_CNT(125.0f);
         scfg.recover_vw = WHEEL_RPM_TO_CNT(90.0f);
-        if (!s.prev_busy && s.turns == 0U && s.state_p >= gs)
-            s.turns = 1U;
-        if (!s.prev_busy && (s.turns == 1U || s.state_p >= gs) && s.state_p < ge) {
-            uint8_t center = (uint8_t)(mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
-            scfg.sharp_turn_en = 0U;
-            scfg.loss_recover_en = 0U;
-            scfg.base_vx = cfg->dashed_cfg.blind_vx;
-            scfg.kp_milli = 45;
-            scfg.kd_milli = 28;
-            if (active_cnt == 0U || active_cnt >= 4U || (!center && s.state_p >= ds)) {
-                force_str = 1U;
-                eff_mask = 0U;
-            } else if (center)
-                eff_mask = center;
+        if (!st.prevBusy) {
+            if (st.turns == 0U && st.stateP >= MM(320.0f))
+                st.turns = 1U;
+            if (st.turns == 1U && st.stateP < MM(1180.0f)) {
+                uint8_t center = (uint8_t)(mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
+                scfg.sharp_turn_en = 0U;
+                scfg.loss_recover_en = 0U;
+                scfg.base_vx = DASHED_BLIND_VX;
+                scfg.kp_milli = 45;
+                scfg.kd_milli = 28;
+                if (activeCnt == 0U || activeCnt >= 4U)
+                    forceStr = 1U;
+                else if (center == 0U && st.stateP >= MM(650.0f))
+                    forceStr = 1U;
+                if (forceStr)
+                    effMask = 0U;
+                else if (center != 0U)
+                    effMask = center;
+            }
         }
-        Alg_Track_Step(eff_mask, fwd_delta, turn_delta, &scfg, &tout);
-        busy_now = (tout.state == TRACK_STATE_CORNER_ADVANCE || tout.state == TRACK_STATE_SHARP_TURN);
-        s.lost_cnt = (!force_str && active_cnt == 0U && !busy_now)
-                         ? ((s.lost_cnt < cfg->dark_tunnel_blind_ticks) ? (uint8_t)(s.lost_cnt + 1U) : s.lost_cnt)
-                         : 0U;
-        if (force_str || (!busy_now && s.turns >= 1U && active_cnt == 0U && !tout.corner_flag &&
-                          s.lost_cnt >= cfg->dark_tunnel_blind_ticks)) {
+        Alg_Track_Step(effMask, fwdDelta, turnDelta, &scfg, &tout);
+        if (tout.state == TRACK_STATE_CORNER_ADVANCE || tout.state == TRACK_STATE_SHARP_TURN)
+            busyNow = 1U;
+        uint8_t darkNow = (activeCnt == 0U && !busyNow);
+        if (forceStr)
+            darkNow = 0U;
+        if (debounce(darkNow, &st.lostCnt, 8U) && st.turns >= 1U) {
+            if (tout.corner_flag == 0)
+                forceStr = 1U;
+        }
+        if (forceStr) {
             Alg_Track_Reset();
-            s.prev_busy = 0U;
-            busy_now = 0U;
-            tout.vx = cfg->dashed_cfg.blind_vx;
+            st.prevBusy = 0U;
+            busyNow = 0U;
+            tout.vx = DASHED_BLIND_VX;
             tout.vw = 0.0f;
         }
-        if (s.prev_busy && !busy_now && s.since_turn_p >= mm2p(cfg->tunnel_corner_min_gap_mm, cfg)) {
-            s.turns++;
-            s.since_turn_p = 0.0f;
+        if (st.prevBusy && !busyNow) {
+            if (st.sinceTurnP >= MM(TUNNEL_GAP_MM)) {
+                st.turns++;
+                st.sinceTurnP = 0.0f;
+            }
         }
-        s.prev_busy = busy_now;
-        if ((s.turns >= 2U && !busy_now) || s.state_p >= mm2p(cfg->to_tunnel_fallback_max_mm, cfg)) {
-            Alg_Track_Dashed_Init(&s.dashed);
+        st.prevBusy = busyNow;
+        if (!busyNow && st.turns >= 2U)
             set_state(AUTO_STATE_DASHED_LINE);
-        }
+        else if (st.stateP >= MM(1650.0f))
+            set_state(AUTO_STATE_DASHED_LINE);
         break;
     }
+
     case AUTO_STATE_DASHED_LINE:
-        if (Alg_Track_Dashed_Step(&s.dashed, &cfg->dashed_cfg, &cfg->track_cfg,
-                                  mask, active_cnt, fwd_delta, turn_delta, &tout)) {
+        if (step_dashed(mask, activeCnt, fwdDelta, turnDelta, &scfg, &tout)) {
             Alg_Track_Reset();
             set_state(AUTO_STATE_FINISH_STOP);
         }
         break;
+
     default:
-        tout = (Track_Output_t){ .last_valid_mask = mask, .state = TRACK_STATE_FOLLOW };
+        tout = (Track_Output_t){ .state = TRACK_STATE_FOLLOW };
         break;
     }
 
     *out = (App_AutoTrack_Output_t){
-        .fsm_state = s.state, .track_state = tout.state, .raw_mask = mask, .filtered_mask = eff_mask,
-        .active_cnt = active_cnt, .corner_flag = tout.corner_flag, .err = tout.err,
-        .exit_armed = s.exit_armed, .fork_seen = s.fork_seen, .post_circle_turns = s.turns,
-        .in_blank = s.dashed.in_blank, .gap_cnt = s.dashed.gap_cnt, .t_bar_seen = s.dashed.t_bar_seen,
-        .finished = (s.state == AUTO_STATE_FINISH_STOP),
-        .total_odom_mm = p2mm(s.total_p, cfg), .state_odom_mm = p2mm(s.state_p, cfg),
-        .circle_odom_mm = p2mm(s.circ_p, cfg), .circle_yaw_pulses = absf(s.circ_yaw),
-        .vx = tout.vx, .vy = vy_cmd, .vw = tout.vw
+        .fsmState = st.state, .forkSeen = st.forkSeen,
+        .finished = (st.state == AUTO_STATE_FINISH_STOP),
+        .vx = tout.vx, .vy = vyCmd, .vw = tout.vw, .maxSpeed = baseCfg.max_speed
     };
 }
