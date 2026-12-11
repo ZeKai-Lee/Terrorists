@@ -1,5 +1,5 @@
-#ifndef CHASSIS_ARM_COMBINED_APP_ROBOT_H
-#define CHASSIS_ARM_COMBINED_APP_ROBOT_H
+#ifndef APP_ROBOT_H
+#define APP_ROBOT_H
 
 #include <stdint.h>
 #include "app_config.h"
@@ -27,8 +27,6 @@ extern volatile Robot_Watch_t g_robot_watch;
 void App_Robot_Init(void);
 void App_Robot_Step_10ms(void);
 void App_Robot_PostLoop_10ms(void);
-
 void App_Robot_SetMode(Robot_Mode_e mode);
-Robot_Mode_e App_Robot_GetMode(void);
 
-#endif /* CHASSIS_ARM_COMBINED_APP_ROBOT_H */
+#endif

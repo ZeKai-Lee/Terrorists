@@ -108,6 +108,7 @@ extern volatile float g_track_pulses_per_mm;
 extern volatile float g_track_odom_target_pulses;
 
 void App_TrackDebug_Init(void);
+void App_TrackDebug_SyncS4(const App_AutoTrack_Output_t *out);
 uint8_t App_TrackDebug_Is_Chassis_Override(void);
 void App_TrackDebug_Step_10ms(void);
 void App_TrackDebug_PostLoop_10ms(void);

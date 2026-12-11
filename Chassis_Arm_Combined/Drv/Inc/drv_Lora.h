@@ -10,8 +10,6 @@ typedef struct {
     float vx_norm;                  /* 左摇杆前后归一化 [-1.0, +1.0], 向前为正 */
     float vy_norm;                  /* 左摇杆左右归一化 [-1.0, +1.0], 向左为正 */
     uint8_t key_bits;               /* 8 位按键状态, frame[1] */
-    uint8_t prev_key_bits;          /* 上一有效帧按键 */
-    uint8_t key_pressed_edge;       /* 本拍按下上升沿, 10ms 脉冲 */
     uint8_t key_seen_mask;          /* 上电累计收到过的按键掩码 */
     uint8_t joy_rx_raw;             /* 右摇杆 X 原始值, frame[5] */
     uint8_t joy_ry_raw;             /* 右摇杆 Y 原始值, frame[6] */
@@ -27,10 +25,10 @@ extern Lora_State_t g_lora;
 void Drv_Lora_Init(void);
 void Drv_Lora_Process(void);
 uint8_t Drv_Lora_Is_Online(void);
+uint8_t Drv_Lora_Get_KeyBits(void);
 
 void Drv_Lora_Get_Chassis_Speed(float max_speed, float *vx, float *vy);
 void Drv_Lora_Get_Arm_Input(uint8_t *key_bits, uint8_t *joy_rx, uint8_t *joy_ry);
-uint8_t Drv_Lora_Get_KeyPressedEdge(uint8_t mask);
 
 void Drv_Lora_RxEventHandler(uint16_t size);
 void Drv_Lora_ErrorHandler(void);

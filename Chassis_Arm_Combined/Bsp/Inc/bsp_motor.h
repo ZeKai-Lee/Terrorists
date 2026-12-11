@@ -7,7 +7,6 @@
 
 /* 通过TIM7软PWM驱动 IN2 实现四轮对称衰减 */
 #define BSP_MOTOR_DECAY_MODE_SLOW   0U  /* 全慢衰减: 正转 IN1=1/IN2 软 PWM，反转 IN2=1/IN1 硬件 PWM */
-#define BSP_MOTOR_DECAY_MODE_FAST   1U  /* 全快衰减: 正转 IN2=0/IN1 硬件 PWM，反转 IN1=0/IN2 软 PWM */
 #define BSP_MOTOR_DECAY_MODE        BSP_MOTOR_DECAY_MODE_SLOW
 
 typedef enum {

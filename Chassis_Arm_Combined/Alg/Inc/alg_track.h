@@ -5,8 +5,6 @@
 
 /* 50mm 麦轮 + 1040 计数/圈：1040 / (pi * 50) ≈ 6.6208 脉冲/mm */
 #define TRACK_DEFAULT_PULSES_PER_MM     6.6208f
-/* M 探头相对四轮中心前伸量 130mm 对应的理论脉冲数 */
-#define TRACK_M_OFFSET_PULSES           (130.0f * TRACK_DEFAULT_PULSES_PER_MM)
 
 /* 循迹运行子状态 */
 typedef enum {
@@ -19,7 +17,7 @@ typedef enum {
 
 /* 循迹算法可调参数 */
 typedef struct {
-    float max_speed;                /* 自动循迹转速上限，默认 100 RPM */
+    float max_speed;                /* 自动循迹转速上限 */
     float base_vx;                  /* 居中全速前进速度，单位 脉冲/10ms */
     float min_vx;                   /* 最外侧大偏差时的保留前冲速度 */
     float recover_vw;               /* 丢线回正与急转旋转角速度 */
@@ -47,7 +45,7 @@ typedef struct {
 
 /* 断续虚线盲走参数配置 */
 typedef struct {
-    float blind_vx;                 /* 空白区直线盲走速度，约 50 RPM */
+    float blind_vx;                 /* 空白区直线盲走速度 */
     uint8_t blank_confirm_ticks;    /* 连续全白确认拍数，默认 2 拍 */
     uint8_t line_confirm_ticks;     /* 重新压线确认拍数，默认 2 拍 */
     uint8_t t_bar_confirm_ticks;    /* 终点横杠确认拍数，默认 2 拍 */

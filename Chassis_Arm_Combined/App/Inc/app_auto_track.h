@@ -6,7 +6,7 @@
 
 /* 自动循迹默认测试配置 */
 #define APP_AUTO_TRACK_DEFAULT_SIDE     AUTO_TRACK_SIDE_RED     /* 红方，蓝方左右镜像 */
-#define APP_AUTO_TRACK_DEFAULT_ROUTE    AUTO_TRACK_ROUTE_3      /* 默认路线 1/2/3 */
+#define APP_AUTO_TRACK_DEFAULT_ROUTE    AUTO_TRACK_ROUTE_1      /* 默认路线 1/2/3 */
 #define APP_AUTO_TRACK_START_STATE      AUTO_STATE_LEAVE_START  /* 起始状态 */
 
 typedef enum {
@@ -48,7 +48,7 @@ typedef struct {
     float route_to_approach_min_mm[3];
 
     /* 圆环段参数 */
-    float circle_speed_rpm;             /* 环内基准速度，建议 50~65 RPM */
+    float circle_speed_rpm;             /* 环内基准速度 RPM */
     float circle_vy_gain;               /* 绕圆外甩补偿 vy = gain * vw */
     float circle_approach_max_mm;       /* 入圆斜线保底切入里程 */
     float circle_circumference_mm;      /* 圆环周长估计，R=80mm 约 503mm */

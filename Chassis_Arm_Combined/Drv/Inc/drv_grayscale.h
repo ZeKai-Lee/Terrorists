@@ -30,10 +30,7 @@ typedef struct {
 
 void Drv_Grayscale_Init(void);
 void Drv_Grayscale_Deinit(void);
-uint8_t Drv_Grayscale_Is_Enabled(void);
 void Drv_Grayscale_Update(void);
-uint8_t Drv_Grayscale_Get_Mask(void);
-uint8_t Drv_Grayscale_Get_Active_Count(void);
 void Drv_Grayscale_Get_Data(Grayscale_Data_t *out_data);
 
 #endif /* CHASSIS_CONTROL_DRV_GRAYSCALE_H */

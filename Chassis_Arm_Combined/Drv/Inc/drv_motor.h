@@ -19,8 +19,8 @@ typedef struct {
 /* rpm 转每控制周期编码器计数 */
 #define WHEEL_RPM_TO_CNT(rpm) ((rpm) * ENCODER_CNT_PER_REV * CTRL_PERIOD_S / 60.0f)
 
-/* 输出轴转速上限 160 RPM，约 27.73 脉冲/10ms */
-#define WHEEL_RPM_LIMIT       160.0f
+/* 输出轴转速上限 220 RPM (约 38.13 脉冲/10ms) */
+#define WHEEL_RPM_LIMIT       220.0f
 #define WHEEL_SPEED_LIMIT     WHEEL_RPM_TO_CNT(WHEEL_RPM_LIMIT)
 
 /* 软接管状态位掩码: bit0=Motor_LF, bit2=Motor_RB */
@@ -28,12 +28,8 @@ extern volatile uint8_t g_m0_fallback_active;
 extern volatile float g_m0_est_speed;
 
 void Drv_Motor_Init(void);
-void Drv_Motor_Set_Target_Speed(Motor_ID_e id, float speed);
 void Drv_Motor_Set_All_Speed(float lf, float lb, float rb, float rf);
 float Drv_Motor_Get_Current_Speed(Motor_ID_e id);
-uint8_t Drv_Motor_Is_M0_Fallback(void);
-void Drv_Motor_Stop_All(void);
 void Drv_Motor_Loop(void);
-void Drv_Motor_Set_PID(Motor_ID_e id, float kp, float ki, float kd);
 
 #endif //CHASSIS_CONTROL_DRV_MOTOR_H
