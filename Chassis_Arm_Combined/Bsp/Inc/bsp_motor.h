@@ -17,10 +17,19 @@ typedef enum {
     Motor_NUM
 } Motor_ID_e;
 
+/** @brief 启动四路硬件 PWM、编码器（带最大输入滤波）和 TIM7 软 PWM 中断 */
 void Bsp_Motor_Init(void);
+
+/** @brief 电磁短接刹车（IN1/IN2 同时拉高） */
 void Bsp_Motor_Brake(Motor_ID_e id);
-void Bsp_Motor_Set_PWM(Motor_ID_e id, float pwmValue);
+
+/** @brief 按衰减模式与死区补偿表向指定电机输出 PWM */
+void Bsp_Motor_Set_PWM(Motor_ID_e id, float pwm_value);
+
+/** @brief 读取并清零指定轮编码器脉冲增量（已按安装方向归一化，向前为正） */
 float Bsp_Motor_Read_Speed(Motor_ID_e id);
+
+/** @brief TIM7 事件驱动软 PWM 中断处理函数 */
 void Bsp_Motor_TIM7_IRQHandler(void);
 
 #endif

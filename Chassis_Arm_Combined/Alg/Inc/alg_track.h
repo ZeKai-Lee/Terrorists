@@ -41,14 +41,28 @@ typedef struct {
     Track_State_e state;            /* 当前循迹子状态 */
 } Track_Output_t;
 
+/** @brief 填充实车标定好的默认循迹参数 */
 void Alg_Track_Get_Default_Config(Track_Config_t *cfg);
+
+/** @brief 初始化底层循迹模块 */
 void Alg_Track_Init(void);
+
+/** @brief 清零底层循迹状态与记忆偏差 */
 void Alg_Track_Reset(void);
-void Alg_Track_Start_Turn(int8_t spinDir, float advPulses, float blindPulses);
+
+/** @brief 暂停停车时清零前进缓加速斜坡，保证重新起步平稳不冲车 */
+void Alg_Track_Reset_Ramp(void);
+
+/** @brief 主动触发一次“前冲 + 盲转扫线”动作（用于三岔变道） */
+void Alg_Track_Start_Turn(int8_t spin_dir, float adv_pulses, float blind_pulses);
+
+/** @brief 返回 1 表示正在执行转弯或丢线回正动作 */
 uint8_t Alg_Track_Is_Busy(void);
+
+/** @brief 底层循迹单拍解算，输出前进速度 vx 与旋转速度 vw */
 void Alg_Track_Step(uint8_t mask,
-                    float fwdDelta,
-                    float turnDelta,
+                    float fwd_delta,
+                    float turn_delta,
                     const Track_Config_t *cfg,
                     Track_Output_t *out);
 

@@ -10,7 +10,7 @@ typedef enum {
 } Robot_Mode_e;
 
 #define ROBOT_DEFAULT_MODE              ROBOT_MODE_MANUAL
-#define AUTO_START_DELAY_TICKS          150U                /* 自动发车前延时 1.5s，10ms/拍 */
+#define AUTO_START_DELAY_TICKS          100U                /* 自动发车前延时 1s，10ms/拍 */
 
 /* 手动底盘速度与极性 */
 #define MANUAL_SPIN_RPM                 80.0f

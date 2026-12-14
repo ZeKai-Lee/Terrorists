@@ -23,9 +23,16 @@ typedef struct {
 #define WHEEL_RPM_LIMIT         220.0f
 #define WHEEL_SPEED_LIMIT       WHEEL_RPM_TO_CNT(WHEEL_RPM_LIMIT)
 
+/** @brief 初始化四路电机硬件、编码器和速度环 PID */
 void Drv_Motor_Init(void);
+
+/** @brief 设置四轮目标转速（单位 脉冲/10ms，自动限幅） */
 void Drv_Motor_Set_All_Speed(float lf, float lb, float rb, float rf);
+
+/** @brief 获取单轮速度；若该轮处于丢码接管，则用麦轮运动学约束反推 */
 float Drv_Motor_Get_Current_Speed(Motor_ID_e id);
+
+/** @brief 10ms 四轮速度闭环主循环（采样、丢码接管、PID 计算与 PWM 输出） */
 void Drv_Motor_Loop(void);
 
 #endif

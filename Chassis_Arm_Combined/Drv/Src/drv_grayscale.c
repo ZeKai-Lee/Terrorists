@@ -1,41 +1,41 @@
 #include "drv_grayscale.h"
 
-static Grayscale_Data_t grayData;
-static uint8_t debCnt[GRAYSCALE_CH_NUM];
+static Grayscale_Data_t gray_data;
+static uint8_t deb_cnt[GRAYSCALE_CH_NUM];
 static uint8_t enabled = 0U;
 
 static void sync_fields(uint8_t mask)
 {
     uint8_t cnt = 0U;
 
-    grayData.mask = mask;
+    gray_data.mask = mask;
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
         uint8_t bit = (uint8_t)(1U << (((uint8_t)GRAYSCALE_CH_NUM - 1U) - i));
         if ((mask & bit) != 0U) {
-            grayData.ch[i] = 1U;
+            gray_data.ch[i] = 1U;
             cnt++;
         } else {
-            grayData.ch[i] = 0U;
+            gray_data.ch[i] = 0U;
         }
     }
-    grayData.active_cnt = cnt;
+    gray_data.active_cnt = cnt;
 }
 
-static uint8_t to_black_mask(uint8_t rawLevel)
+static uint8_t to_black_mask(uint8_t raw_level)
 {
     if (DRV_GRAYSCALE_BLACK_LEVEL == 1U) {
-        return (uint8_t)(rawLevel & GRAYSCALE_MASK_ALL);
+        return (uint8_t)(raw_level & GRAYSCALE_MASK_ALL);
     }
-    return (uint8_t)((~rawLevel) & GRAYSCALE_MASK_ALL);
+    return (uint8_t)((~raw_level) & GRAYSCALE_MASK_ALL);
 }
 
 void Drv_Grayscale_Deinit(void)
 {
     enabled = 0U;
-    grayData.raw_level_mask = 0U;
-    grayData.raw_black_mask = 0U;
+    gray_data.raw_level_mask = 0U;
+    gray_data.raw_black_mask = 0U;
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
-        debCnt[i] = 0U;
+        deb_cnt[i] = 0U;
     }
     sync_fields(0U);
 }
@@ -49,8 +49,8 @@ void Drv_Grayscale_Init(void)
     Drv_Grayscale_Deinit();
     raw = Bsp_Grayscale_Read_Raw_Mask();
     blk = to_black_mask(raw);
-    grayData.raw_level_mask = raw;
-    grayData.raw_black_mask = blk;
+    gray_data.raw_level_mask = raw;
+    gray_data.raw_black_mask = blk;
     sync_fields(blk);
     enabled = 1U;
 }
@@ -68,28 +68,31 @@ void Drv_Grayscale_Update(void)
 
     raw = Bsp_Grayscale_Read_Raw_Mask();
     blk = to_black_mask(raw);
-    next = grayData.mask;
-    grayData.raw_level_mask = raw;
-    grayData.raw_black_mask = blk;
+    next = gray_data.mask;
+    gray_data.raw_level_mask = raw;
+    gray_data.raw_black_mask = blk;
 
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
         uint8_t bit = (uint8_t)(1U << (((uint8_t)GRAYSCALE_CH_NUM - 1U) - i));
-        if (((blk ^ grayData.mask) & bit) == 0U) {
-            debCnt[i] = 0U;
-        } else if (DRV_GRAYSCALE_DEBOUNCE_TICKS <= 1U || ++debCnt[i] >= DRV_GRAYSCALE_DEBOUNCE_TICKS) {
-            next = (uint8_t)((next & (uint8_t)(~bit)) | (blk & bit));
-            debCnt[i] = 0U;
+        if (((blk ^ gray_data.mask) & bit) == 0U) {
+            deb_cnt[i] = 0U;
+        } else {
+            deb_cnt[i]++;
+            if (DRV_GRAYSCALE_DEBOUNCE_TICKS <= 1U || deb_cnt[i] >= DRV_GRAYSCALE_DEBOUNCE_TICKS) {
+                next = (uint8_t)((next & (uint8_t)(~bit)) | (blk & bit));
+                deb_cnt[i] = 0U;
+            }
         }
     }
 
-    if (next != grayData.mask) {
+    if (next != gray_data.mask) {
         sync_fields(next);
     }
 }
 
-void Drv_Grayscale_Get_Data(Grayscale_Data_t *outData)
+void Drv_Grayscale_Get_Data(Grayscale_Data_t *out_data)
 {
-    if (outData != 0) {
-        *outData = grayData;
+    if (out_data != 0) {
+        *out_data = gray_data;
     }
 }

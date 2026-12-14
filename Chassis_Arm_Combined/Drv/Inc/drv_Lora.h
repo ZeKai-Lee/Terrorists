@@ -7,13 +7,13 @@
 #define LORA_TIMEOUT_MS     300U    /* 超过 300ms 未收到有效帧判定掉线 */
 
 typedef struct {
-    float vxNorm;                   /* 左摇杆前后归一化 [-1.0, +1.0], 向前为正 */
-    float vyNorm;                   /* 左摇杆左右归一化 [-1.0, +1.0], 向左为正 */
-    uint8_t keyBits;                /* 8 位按键状态, frame[1] */
-    uint8_t joyRx;                  /* 右摇杆 X 原始值, frame[5] */
-    uint8_t joyRy;                  /* 右摇杆 Y 原始值, frame[6] */
+    float vx_norm;                  /* 左摇杆前后归一化 [-1.0, +1.0], 向前为正 */
+    float vy_norm;                  /* 左摇杆左右归一化 [-1.0, +1.0], 向左为正 */
+    uint8_t key_bits;               /* 8 位按键状态, frame[1] */
+    uint8_t joy_rx;                 /* 右摇杆 X 原始值, frame[5] */
+    uint8_t joy_ry;                 /* 右摇杆 Y 原始值, frame[6] */
     uint8_t online;                 /* 1=在线, 0=离线 */
-    uint32_t lastRxTick;            /* 最近收包时间戳 ms */
+    uint32_t last_rx_tick;          /* 最近收包时间戳 ms */
 } Lora_State_t;
 
 extern Lora_State_t g_lora;
@@ -23,8 +23,8 @@ void Drv_Lora_Process(void);
 uint8_t Drv_Lora_Is_Online(void);
 uint8_t Drv_Lora_Get_KeyBits(void);
 
-void Drv_Lora_Get_Chassis_Speed(float maxSpeed, float *vx, float *vy);
-void Drv_Lora_Get_Arm_Input(uint8_t *keyBits, uint8_t *joyRx, uint8_t *joyRy);
+void Drv_Lora_Get_Chassis_Speed(float max_speed, float *vx, float *vy);
+void Drv_Lora_Get_Arm_Input(uint8_t *key_bits, uint8_t *joy_rx, uint8_t *joy_ry);
 
 void Drv_Lora_RxEventHandler(uint16_t size);
 void Drv_Lora_ErrorHandler(void);
