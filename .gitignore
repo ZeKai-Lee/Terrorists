@@ -1,0 +1,9 @@
+# IDE / local
+.agents/
+.idea/
+.workbuddy/
+
+# Build output
+cmake-build-debug/
+cmake-build-*/
+build/
