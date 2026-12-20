@@ -11,8 +11,7 @@ typedef enum {
     TRACK_STATE_FOLLOW = 0,         /* 正常压线 PD 循迹 */
     TRACK_STATE_CORNER_ADVANCE,     /* 拐角前冲，把旋转中心送到拐角上方 */
     TRACK_STATE_SHARP_TURN,         /* 盲转避开旧线后扫线对中 */
-    TRACK_STATE_LOST_RECOVER,       /* 丢线后原地回正 */
-    TRACK_STATE_BLIND_STRAIGHT      /* 虚线空白区直线盲走 */
+    TRACK_STATE_LOST_RECOVER        /* 丢线后原地回正 */
 } Track_State_e;
 
 /* 循迹算法参数 */

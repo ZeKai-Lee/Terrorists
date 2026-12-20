@@ -27,31 +27,36 @@ typedef enum {
 #define ARM_POS_2_MAX                   POS_MAX
 #define ARM_POS_3_MIN                   500U
 #define ARM_POS_3_MAX                   1820U
-#define ARM_POS_4_MIN                   1444U
-#define ARM_POS_4_MAX                   2500U
+#define ARM_POS_4_MIN                   500U
+#define ARM_POS_4_MAX                   1800U
 
 #define ARM_INIT_MS                     1000U
+#define ARM_MANUAL_MOVE_MS              10U                 /* 手动增量单拍插补时间 (ms) */
+#define ARM_IDLE_REFRESH_TICKS          10U                 /* 手动静止时定时保位周期：10 拍 = 100ms */
 #define STEP_P                          7U                  /* 夹爪按键步进 */
 #define ARM_STEP_FAST                   4U                  /* 底座与右摇杆快档 */
 #define ARM_STEP_SLOW                   2U                  /* 右摇杆微调慢档 */
+#define ARM_JOY_CENTER                  128U                /* 摇杆中位原始值 */
 #define ARM_JOY_SLOW_DEV                65U
 #define ARM_JOY_LOW                     88U
 #define ARM_JOY_HIGH                    168U
 
-/* 机械臂上电归中姿态与 #7 收臂姿态 */
+/* 机械臂上电归中姿态 */
 #define ARM_HOME_1                      1500U
 #define ARM_HOME_2                      1356U
 #define ARM_HOME_3                      1540U
-#define ARM_HOME_4                      1500U
+#define ARM_HOME_4                      600U
 
+/* #7 按键预设姿态 */
 #define ARM_PRESET_1                    1500U
 #define ARM_PRESET_2                    1836U
 #define ARM_PRESET_3                    500U
-#define ARM_PRESET_4                    1668U
+#define ARM_PRESET_4                    877U
 #define ARM_PRESET_MS                   1500U
 
-/* 自动模式终点张爪参数（4 号夹爪脉宽减小为张开，实测松块位置约 1600） */
-#define ARM_CLAW_OPEN_PWM               1600U
+/* 自动模式夹爪标定脉宽（4 号夹爪脉宽减小为张开、增大为收紧） */
+#define ARM_FORK_CLAW_PWM               1610U               /* 三岔口自动收臂时的夹爪收紧脉宽 */
+#define ARM_CLAW_OPEN_PWM               877U                /* 终点放块时的夹爪张开脉宽 */
 #define ARM_CLAW_OPEN_TIME_MS           1000U
 #define AUTO_FINISH_ALLOW_MANUAL_ARM    0U                  /* 1U=终点张爪后允许遥控微调机械臂 */
 
@@ -64,6 +69,7 @@ typedef enum {
 #define LORA_KEY_BASE_RIGHT             0x10U               /* #5: 底座右转 */
 #define LORA_KEY_PRESET                 0x40U               /* #7: 预设姿态 */
 #define LORA_KEY_MODE                   0x08U               /* #8: 手自动切换 */
+#define KEY_CONFIRM_TICKS               2U                  /* 按键连续按下确认拍数：2 拍 = 20ms */
 #define MODE_COOLDOWN_TICKS             25U                 /* 模式切换防抖冷却：250ms */
 
 /* 视觉联动开关（USART2 115200bps）：1U=接入视觉选路与红绿灯，0U=免视觉纯循迹 */

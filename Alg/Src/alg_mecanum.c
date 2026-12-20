@@ -35,7 +35,7 @@ void Mecanum_Calculate(float vx, float vy, float vw, float max_wheel_speed, Meca
         maxVal = absf(rf);
     }
 
-    if (maxVal > max_wheel_speed && maxVal > 0.0f)
+    if (maxVal > max_wheel_speed)
     {
         float scale = max_wheel_speed / maxVal;
         lf *= scale;

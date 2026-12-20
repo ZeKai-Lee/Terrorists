@@ -149,7 +149,7 @@ static void begin_turn(int8_t spin, float adv, float blind)
 void Alg_Track_Get_Default_Config(Track_Config_t *cfg)
 {
     *cfg = (Track_Config_t){
-        .max_speed = WHEEL_RPM_TO_CNT(210.0f),
+        .max_speed = WHEEL_SPEED_LIMIT,
         .base_vx = WHEEL_RPM_TO_CNT(145.0f),
         .min_vx = WHEEL_RPM_TO_CNT(10.0f),
         .recover_vw = WHEEL_RPM_TO_CNT(95.0f),

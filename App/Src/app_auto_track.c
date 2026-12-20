@@ -15,7 +15,7 @@ static const float route_branch_min_mm[3] = {
     ROUTE3_BRANCH_MIN_MM
 };
 
-/* 红蓝方独立绕圆参数表，下标 0=红方，1=蓝方 */
+/* 红蓝方独立绕圆参数，下标 0=红方，1=蓝方 */
 typedef struct {
     float exit_min_mm;
     float base_rpm;
@@ -126,7 +126,7 @@ static void enter_stage(Track_Stage_e next_stage)
 }
 
 /* 圆环三阶段及终点纠偏共用的速度与 PD 参数设置 */
-static void set_circle_stage_pid(Track_Config_t *stage_config, float base_rpm, float min_rpm, int32_t kp, int32_t kd)
+static void set_stage_pid(Track_Config_t *stage_config, float base_rpm, float min_rpm, int32_t kp, int32_t kd)
 {
     stage_config->base_vx = WHEEL_RPM_TO_CNT(base_rpm);
     stage_config->min_vx = WHEEL_RPM_TO_CNT(min_rpm);
@@ -168,7 +168,14 @@ static uint8_t select_closest_line_segment(uint8_t sensor_mask, int32_t referenc
 
         int32_t segment_error = -(position_sum / (int32_t)segment_count);
         int32_t distance_to_ref = abs(segment_error - reference_error);
-        if (has_best == 0U || distance_to_ref < best_distance) {
+        uint8_t is_closer = 0U;
+
+        if (has_best == 0U) {
+            is_closer = 1U;
+        } else if (distance_to_ref < best_distance) {
+            is_closer = 1U;
+        }
+        if (is_closer != 0U) {
             best_mask = segment_mask;
             best_distance = distance_to_ref;
             has_best = 1U;
@@ -210,6 +217,7 @@ static uint8_t filter_circle_mask(uint8_t sensor_mask, uint8_t keep_inner_arc, u
     if (has_outer != 0U) {
         return outer_tangent;
     }
+    /* 若仅中探头与内侧最远探头亮（如蓝方 M+R2、红方 M+L2），说明跨缝扫到内弧，只保留中探头 */
     if ((sensor_mask & GRAYSCALE_BIT_M) != 0U) {
         uint8_t inner_near_bit = GRAYSCALE_BIT_R1;
         if (current_field_color == AUTO_FIELD_RED) {
@@ -269,11 +277,11 @@ static void run_finish_place_sequence(uint8_t sensor_mask,
             step_output->vw = 0.0f;
         } else {
             Track_Config_t align_config = default_track_config;
-            set_circle_stage_pid(&align_config,
-                                 FINISH_ALIGN_BASE_RPM,
-                                 FINISH_ALIGN_MIN_RPM,
-                                 FINISH_ALIGN_KP_MILLI,
-                                 FINISH_ALIGN_KD_MILLI);
+            set_stage_pid(&align_config,
+                          FINISH_ALIGN_BASE_RPM,
+                          FINISH_ALIGN_MIN_RPM,
+                          FINISH_ALIGN_KP_MILLI,
+                          FINISH_ALIGN_KD_MILLI);
             Alg_Track_Step(sensor_mask, forward_pulse_delta, turn_pulse_delta, &align_config, step_output);
         }
         if (track_state.stage_distance_pulses >= MM_TO_PULSES(FINISH_ALIGN_FWD_MM)) {
@@ -319,8 +327,10 @@ void App_AutoTrack_SetFieldColor(Field_Color_e field_color)
 
 void App_AutoTrack_SetRoute(Track_Route_e route_id)
 {
-    if (route_id >= AUTO_ROUTE_1 && route_id <= AUTO_ROUTE_3) {
-        current_route_id = route_id;
+    if (route_id >= AUTO_ROUTE_1) {
+        if (route_id <= AUTO_ROUTE_3) {
+            current_route_id = route_id;
+        }
     }
 }
 
@@ -360,11 +370,23 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
     /* 阶段 1：出起跑区，沿直道前进直到识别到三岔横杠 */
     case TRACK_STAGE_LEAVE_START: {
         uint8_t three_way_mask = GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R2;
-        uint8_t is_fork_bar = (uint8_t)(active_sensor_count >= 4U || (sensor_mask & three_way_mask) == three_way_mask);
-        uint8_t fork_ready = (uint8_t)(is_fork_bar && track_state.stage_distance_pulses >= MM_TO_PULSES(FORK_DETECT_MIN_MM));
+        uint8_t is_fork_bar = 0U;
+        uint8_t fork_ready = 0U;
+
+        if (active_sensor_count >= 4U) {
+            is_fork_bar = 1U;
+        }
+        if ((sensor_mask & three_way_mask) == three_way_mask) {
+            is_fork_bar = 1U;
+        }
+        if (is_fork_bar != 0U) {
+            if (track_state.stage_distance_pulses >= MM_TO_PULSES(FORK_DETECT_MIN_MM)) {
+                fork_ready = 1U;
+            }
+        }
 
         stage_config.sharp_turn_en = 0U;
-        if (confirm_for_ticks(fork_ready, &track_state.confirm_ticks, 2U) != 0U) {
+        if (confirm_for_ticks(fork_ready, &track_state.confirm_ticks, TRACK_EVENT_CONFIRM_TICKS) != 0U) {
             track_state.fork_reached = 1U;
             enter_stage(TRACK_STAGE_FORK_TURN);
             if (current_route_id == AUTO_ROUTE_1) {
@@ -440,9 +462,11 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
                                          WHEEL_RPM_TO_CNT(ROUTE3_VW_LIMIT_RPM));
         }
 
-        if (Alg_Track_Is_Busy() == 0U && track_state.stage_distance_pulses >= min_branch_pulses) {
-            enter_stage(TRACK_STAGE_CIRCLE_APPROACH);
-            App_VisionHook_OnEnterCircle();
+        if (Alg_Track_Is_Busy() == 0U) {
+            if (track_state.stage_distance_pulses >= min_branch_pulses) {
+                enter_stage(TRACK_STAGE_CIRCLE_APPROACH);
+                App_VisionHook_OnEnterCircle();
+            }
         }
         break;
     }
@@ -453,13 +477,15 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         uint8_t hit_inner_arc = 0U;
         uint8_t hit_circle_junction = 0U;
 
-        set_circle_stage_pid(&stage_config, CIRCLE_APPROACH_BASE_RPM, CIRCLE_APPROACH_MIN_RPM,
-                             CIRCLE_APPROACH_KP_MILLI, CIRCLE_APPROACH_KD_MILLI);
+        set_stage_pid(&stage_config, CIRCLE_APPROACH_BASE_RPM, CIRCLE_APPROACH_MIN_RPM,
+                      CIRCLE_APPROACH_KP_MILLI, CIRCLE_APPROACH_KD_MILLI);
         stage_config.loss_recover_en = 1U;
 
-        if ((sensor_mask & approach_cusp_bit) != 0U && (sensor_mask & main_line_mask) != 0U) {
-            hit_inner_arc = 1U;
-            effective_mask = (uint8_t)(sensor_mask & (uint8_t)(~approach_cusp_bit));
+        if ((sensor_mask & approach_cusp_bit) != 0U) {
+            if ((sensor_mask & main_line_mask) != 0U) {
+                hit_inner_arc = 1U;
+                effective_mask = (uint8_t)(sensor_mask & (uint8_t)(~approach_cusp_bit));
+            }
         }
 
         Alg_Track_Step(effective_mask, forward_pulse_delta, turn_pulse_delta, &stage_config, &step_output);
@@ -473,9 +499,13 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
                 hit_circle_junction = 1U;
             }
         }
-        uint8_t junction_confirmed = confirm_for_ticks(hit_circle_junction, &track_state.confirm_ticks, 2U);
-        uint8_t approach_timeout = (uint8_t)(track_state.stage_distance_pulses >= MM_TO_PULSES(CIRCLE_APPROACH_MAX_MM));
-        if (junction_confirmed != 0U || approach_timeout != 0U) {
+        uint8_t should_enter_loop = confirm_for_ticks(hit_circle_junction,
+                                                      &track_state.confirm_ticks,
+                                                      TRACK_EVENT_CONFIRM_TICKS);
+        if (track_state.stage_distance_pulses >= MM_TO_PULSES(CIRCLE_APPROACH_MAX_MM)) {
+            should_enter_loop = 1U;
+        }
+        if (should_enter_loop != 0U) {
             track_state.circle_distance_pulses = 0.0f;
             track_state.circle_yaw_pulses = 0.0f;
             track_state.circle_exit_armed = 0U;
@@ -493,9 +523,10 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         }
         track_state.circle_yaw_pulses += (float)inner_turn_sign * turn_pulse_delta;
 
-        if (track_state.circle_distance_pulses >= MM_TO_PULSES(circle_param->exit_min_mm)
-            && track_state.circle_yaw_pulses >= CIRCLE_EXIT_MIN_YAW_PULSES) {
-            track_state.circle_exit_armed = 1U;
+        if (track_state.circle_distance_pulses >= MM_TO_PULSES(circle_param->exit_min_mm)) {
+            if (track_state.circle_yaw_pulses >= CIRCLE_EXIT_MIN_YAW_PULSES) {
+                track_state.circle_exit_armed = 1U;
+            }
         }
 
         if (track_state.circle_exit_armed == 0U) {
@@ -503,15 +534,15 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         } else {
             uint8_t hit_outer = (uint8_t)((sensor_mask & outer_mask) != 0U);
             effective_mask = filter_circle_mask(sensor_mask, 0U, inner_mask, outer_mask);
-            if (confirm_for_ticks(hit_outer, &track_state.confirm_ticks, 2U) != 0U) {
+            if (confirm_for_ticks(hit_outer, &track_state.confirm_ticks, TRACK_EVENT_CONFIRM_TICKS) != 0U) {
                 enter_stage(TRACK_STAGE_CIRCLE_EXIT);
             } else if (track_state.circle_distance_pulses >= MM_TO_PULSES(CIRCLE_EXIT_MAX_MM)) {
                 enter_stage(TRACK_STAGE_TUNNEL);
             }
         }
 
-        set_circle_stage_pid(&stage_config, circle_param->base_rpm, circle_param->min_rpm,
-                             circle_param->kp_milli, CIRCLE_LOOP_KD_MILLI);
+        set_stage_pid(&stage_config, circle_param->base_rpm, circle_param->min_rpm,
+                      circle_param->kp_milli, CIRCLE_LOOP_KD_MILLI);
         Alg_Track_Step(effective_mask, forward_pulse_delta, turn_pulse_delta, &stage_config, &step_output);
 
         /* 圆环内短暂丢线时朝圆心内侧回正（蓝方外侧 L1/L2 跨缝短时柔和过渡，避免正反抽搐） */
@@ -549,8 +580,8 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
     /* 阶段 6：出圆切线确认，沿外侧直行 90mm 后进入隧道段 */
     case TRACK_STAGE_CIRCLE_EXIT: {
         effective_mask = filter_circle_mask(sensor_mask, 0U, inner_mask, outer_mask);
-        set_circle_stage_pid(&stage_config, CIRCLE_EXIT_BASE_RPM, CIRCLE_EXIT_MIN_RPM,
-                             CIRCLE_EXIT_KP_MILLI, CIRCLE_EXIT_KD_MILLI);
+        set_stage_pid(&stage_config, CIRCLE_EXIT_BASE_RPM, CIRCLE_EXIT_MIN_RPM,
+                      CIRCLE_EXIT_KP_MILLI, CIRCLE_EXIT_KD_MILLI);
         Alg_Track_Step(effective_mask, forward_pulse_delta, turn_pulse_delta, &stage_config, &step_output);
 
         if (active_sensor_count == 0U) {
@@ -563,7 +594,7 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         break;
     }
 
-    /* 阶段 7：出圆后经隧道两次 90 度弯（第一次弯后 12cm 处停等红绿灯） */
+    /* 阶段 7：出圆后经隧道两次 90 度弯（第一次弯后按 TUNNEL_LIGHT_CHECK_MM 停等红绿灯） */
     case TRACK_STAGE_TUNNEL: {
         uint8_t is_turning_now = 0U;
 
@@ -572,54 +603,73 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         stage_config.recover_vw = WHEEL_RPM_TO_CNT(TUNNEL_RECOVER_RPM);
 
         /* 隧道口红绿灯检测点（开启视觉联动时等绿灯放行，免视觉模式直接通过） */
-        if (track_state.tunnel_light_passed == 0U && track_state.tunnel_turns_completed >= 1U) {
-            if (track_state.distance_since_turn_pulses >= MM_TO_PULSES(TUNNEL_LIGHT_CHECK_MM)) {
-                if (App_VisionHook_ShouldWaitTunnelLight() != 0U) {
-                    Alg_Track_Reset_Ramp();
-                    break;
+        if (track_state.tunnel_light_passed == 0U) {
+            if (track_state.tunnel_turns_completed >= 1U) {
+                if (track_state.distance_since_turn_pulses >= MM_TO_PULSES(TUNNEL_LIGHT_CHECK_MM)) {
+                    if (App_VisionHook_ShouldWaitTunnelLight() != 0U) {
+                        Alg_Track_Reset_Ramp();
+                        break;
+                    }
+                    track_state.tunnel_light_passed = 1U;
                 }
-                track_state.tunnel_light_passed = 1U;
             }
         }
 
         /* 隧道阴影段：只用中间三路防止杂光误判，全白或全黑时直行通过 */
-        if (track_state.tunnel_was_turning == 0U && track_state.tunnel_turns_completed == 1U) {
-            if (track_state.stage_distance_pulses < MM_TO_PULSES(TUNNEL_SHADOW_END_MM)) {
-                uint8_t center_mask = (uint8_t)(sensor_mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
-                stage_config.sharp_turn_en = 0U;
-                stage_config.loss_recover_en = 0U;
-                stage_config.base_vx = WHEEL_RPM_TO_CNT(DASHED_BLIND_RPM);
-                stage_config.kp_milli = TUNNEL_SHADOW_KP_MILLI;
-                stage_config.kd_milli = TUNNEL_SHADOW_KD_MILLI;
+        if (track_state.tunnel_was_turning == 0U) {
+            if (track_state.tunnel_turns_completed == 1U) {
+                if (track_state.stage_distance_pulses < MM_TO_PULSES(TUNNEL_SHADOW_END_MM)) {
+                    uint8_t center_mask = (uint8_t)(sensor_mask & (GRAYSCALE_BIT_L1 | GRAYSCALE_BIT_M | GRAYSCALE_BIT_R1));
+                    uint8_t in_shadow_blind = 0U;
 
-                if (active_sensor_count == 0U || active_sensor_count >= 4U) {
-                    Alg_Track_Reset();
-                    step_output.vx = WHEEL_RPM_TO_CNT(DASHED_BLIND_RPM);
-                    step_output.vw = 0.0f;
-                    break;
-                }
-                if (center_mask != 0U) {
-                    effective_mask = center_mask;
+                    stage_config.sharp_turn_en = 0U;
+                    stage_config.loss_recover_en = 0U;
+                    stage_config.base_vx = WHEEL_RPM_TO_CNT(DASHED_BLIND_RPM);
+                    stage_config.kp_milli = TUNNEL_SHADOW_KP_MILLI;
+                    stage_config.kd_milli = TUNNEL_SHADOW_KD_MILLI;
+
+                    if (active_sensor_count == 0U) {
+                        in_shadow_blind = 1U;
+                    }
+                    if (active_sensor_count >= 4U) {
+                        in_shadow_blind = 1U;
+                    }
+                    if (in_shadow_blind != 0U) {
+                        Alg_Track_Reset();
+                        step_output.vx = WHEEL_RPM_TO_CNT(DASHED_BLIND_RPM);
+                        step_output.vw = 0.0f;
+                        break;
+                    }
+                    if (center_mask != 0U) {
+                        effective_mask = center_mask;
+                    }
                 }
             }
         }
 
         Alg_Track_Step(effective_mask, forward_pulse_delta, turn_pulse_delta, &stage_config, &step_output);
 
-        if (step_output.state == TRACK_STATE_CORNER_ADVANCE || step_output.state == TRACK_STATE_SHARP_TURN) {
+        if (step_output.state == TRACK_STATE_CORNER_ADVANCE) {
             is_turning_now = 1U;
         }
-        if (track_state.tunnel_was_turning != 0U && is_turning_now == 0U) {
-            if (track_state.distance_since_turn_pulses >= MM_TO_PULSES(TUNNEL_TURN_GAP_MM)) {
-                track_state.tunnel_turns_completed++;
-                track_state.distance_since_turn_pulses = 0.0f;
+        if (step_output.state == TRACK_STATE_SHARP_TURN) {
+            is_turning_now = 1U;
+        }
+        if (track_state.tunnel_was_turning != 0U) {
+            if (is_turning_now == 0U) {
+                if (track_state.distance_since_turn_pulses >= MM_TO_PULSES(TUNNEL_TURN_GAP_MM)) {
+                    track_state.tunnel_turns_completed++;
+                    track_state.distance_since_turn_pulses = 0.0f;
+                }
             }
         }
         track_state.tunnel_was_turning = is_turning_now;
 
-        if (is_turning_now == 0U && track_state.tunnel_turns_completed >= 2U) {
-            enter_stage(TRACK_STAGE_DASHED_LINE);
-            break;
+        if (is_turning_now == 0U) {
+            if (track_state.tunnel_turns_completed >= 2U) {
+                enter_stage(TRACK_STAGE_DASHED_LINE);
+                break;
+            }
         }
         if (track_state.stage_distance_pulses >= MM_TO_PULSES(TUNNEL_MAX_MM)) {
             enter_stage(TRACK_STAGE_DASHED_LINE);
@@ -630,11 +680,23 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
     /* 阶段 8：虚线段（两段 150mm 空白盲走）与终点横杠 ⊥ 识别 */
     case TRACK_STAGE_DASHED_LINE: {
         uint8_t ends_mask = GRAYSCALE_BIT_L2 | GRAYSCALE_BIT_R2;
-        uint8_t is_finish_bar = (uint8_t)(active_sensor_count >= 4U || (sensor_mask & ends_mask) == ends_mask);
-        uint8_t finish_ready = (uint8_t)(track_state.dashed_gap_count >= 2U && is_finish_bar != 0U);
+        uint8_t is_finish_bar = 0U;
+        uint8_t finish_ready = 0U;
         float blind_speed = WHEEL_RPM_TO_CNT(DASHED_BLIND_RPM);
 
-        if (confirm_for_ticks(finish_ready, &track_state.confirm_ticks, 2U) != 0U) {
+        if (active_sensor_count >= 4U) {
+            is_finish_bar = 1U;
+        }
+        if ((sensor_mask & ends_mask) == ends_mask) {
+            is_finish_bar = 1U;
+        }
+        if (track_state.dashed_gap_count >= 2U) {
+            if (is_finish_bar != 0U) {
+                finish_ready = 1U;
+            }
+        }
+
+        if (confirm_for_ticks(finish_ready, &track_state.confirm_ticks, TRACK_EVENT_CONFIRM_TICKS) != 0U) {
             Alg_Track_Reset();
             if (ENABLE_FINISH_TURN_AND_PLACE != 0U) {
                 enter_stage(TRACK_STAGE_FINISH_PLACE);
@@ -649,7 +711,9 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
             stage_config.loss_recover_en = 0U;
             Alg_Track_Step(effective_mask, forward_pulse_delta, turn_pulse_delta, &stage_config, &step_output);
 
-            if (confirm_for_ticks((uint8_t)(active_sensor_count == 0U), &track_state.dashed_edge_ticks, 2U) != 0U) {
+            if (confirm_for_ticks((uint8_t)(active_sensor_count == 0U),
+                                  &track_state.dashed_edge_ticks,
+                                  TRACK_EVENT_CONFIRM_TICKS) != 0U) {
                 track_state.dashed_in_blank = 1U;
                 track_state.dashed_edge_ticks = 0U;
                 track_state.dashed_gap_pulses = 0.0f;
@@ -670,7 +734,9 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
             enter_stage(TRACK_STAGE_FINISH_STOP);
             break;
         }
-        if (confirm_for_ticks((uint8_t)(active_sensor_count > 0U), &track_state.dashed_edge_ticks, 2U) != 0U) {
+        if (confirm_for_ticks((uint8_t)(active_sensor_count > 0U),
+                              &track_state.dashed_edge_ticks,
+                              TRACK_EVENT_CONFIRM_TICKS) != 0U) {
             if (track_state.dashed_gap_pulses >= MM_TO_PULSES(DASHED_MIN_GAP_MM)) {
                 track_state.dashed_gap_count++;
             }

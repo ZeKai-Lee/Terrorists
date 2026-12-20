@@ -16,8 +16,8 @@ void app_arm_tick(void);
 /** @brief 一键回到 #7 预设姿态（四轴全部动作） */
 void app_arm_preset(uint16_t t_ms);
 
-/** @brief 自动阶段三岔口收臂：只动 1~3 号关节，保持 4 号夹爪当前夹紧状态 */
-void app_arm_preset_hold_claw(uint16_t t_ms);
+/** @brief 自动阶段三岔口收臂：1~3 号回预设姿态，4 号同步收紧至指定脉宽 */
+void app_arm_preset_with_claw(uint16_t claw_pwm, uint16_t t_ms);
 
 /** @brief 自动阶段终点张爪放块，只更新 4 号舵机脉宽 */
 void app_arm_open_claw(uint16_t pwm, uint16_t t_ms);

@@ -42,10 +42,10 @@ static uint8_t arm_joy_step(uint8_t joy)
 {
     uint8_t dev;
 
-    if (joy >= 128U) {
-        dev = (uint8_t)(joy - 128U);
+    if (joy >= ARM_JOY_CENTER) {
+        dev = (uint8_t)(joy - ARM_JOY_CENTER);
     } else {
-        dev = (uint8_t)(128U - joy);
+        dev = (uint8_t)(ARM_JOY_CENTER - joy);
     }
     if (dev > ARM_JOY_SLOW_DEV) {
         return ARM_STEP_FAST;
@@ -67,7 +67,7 @@ void app_arm_task(uint8_t key_bits, uint8_t rx, uint8_t ry)
     int32_t next[ARM_NUM];
     uint8_t changed = 0U;
 
-    /* 定时插补期间屏蔽 T=0 手动帧，防止打断动作导致甩臂 */
+    /* 定时插补期间屏蔽手动增量帧，防止打断动作导致甩臂 */
     if (lock_ticks > 0U) {
         return;
     }
@@ -110,11 +110,11 @@ void app_arm_task(uint8_t key_bits, uint8_t rx, uint8_t ry)
     }
 
     if (changed) {
-        arm_send(10U);
+        arm_send(ARM_MANUAL_MOVE_MS);
     } else {
         idle_cnt++;
-        if (idle_cnt >= 10U) {
-            arm_send(10U);
+        if (idle_cnt >= ARM_IDLE_REFRESH_TICKS) {
+            arm_send(ARM_MANUAL_MOVE_MS);
         }
     }
 }
@@ -131,9 +131,11 @@ void app_arm_preset(uint16_t t_ms)
     arm_set_pose(arm_preset_pos, ARM_NUM, t_ms);
 }
 
-void app_arm_preset_hold_claw(uint16_t t_ms)
+void app_arm_preset_with_claw(uint16_t claw_pwm, uint16_t t_ms)
 {
-    arm_set_pose(arm_preset_pos, 3U, t_ms);
+    uint16_t target_pose[ARM_NUM] = {ARM_PRESET_1, ARM_PRESET_2, ARM_PRESET_3, claw_pwm};
+
+    arm_set_pose(target_pose, ARM_NUM, t_ms);
 }
 
 void app_arm_open_claw(uint16_t pwm, uint16_t t_ms)

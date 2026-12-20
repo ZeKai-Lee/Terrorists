@@ -72,8 +72,8 @@ static void run_manual_chassis(void)
 static void run_manual_arm(void)
 {
     uint8_t key_bits = 0U;
-    uint8_t joy_right_x = 128U;
-    uint8_t joy_right_y = 128U;
+    uint8_t joy_right_x = ARM_JOY_CENTER;
+    uint8_t joy_right_y = ARM_JOY_CENTER;
 
     Drv_Lora_Get_Arm_Input(&key_bits, &joy_right_x, &joy_right_y);
     app_arm_task(key_bits, joy_right_x, joy_right_y);
@@ -91,13 +91,16 @@ static uint8_t confirm_button_press(uint8_t is_pressed,
         return 0U;
     }
 
-    if (*press_ticks < 2U) {
+    if (*press_ticks < KEY_CONFIRM_TICKS) {
         (*press_ticks)++;
     }
-    if (allow_trigger == 0U || *latched != 0U) {
+    if (allow_trigger == 0U) {
         return 0U;
     }
-    if (*press_ticks >= 2U) {
+    if (*latched != 0U) {
+        return 0U;
+    }
+    if (*press_ticks >= KEY_CONFIRM_TICKS) {
         *latched = 1U;
         return 1U;
     }
@@ -120,7 +123,6 @@ static void init_auto_mission(void)
     g_robot_status.track_stage = (uint8_t)TRACK_STAGE_LEAVE_START;
 }
 
-/* 自动模式下同步 ST-Link / Watch 对场边颜色与路线的在线修改 */
 static void sync_watch_track_settings(void)
 {
     if (g_robot_status.field_color != synced_field_color) {
@@ -158,13 +160,12 @@ static void run_auto_mission_step(void)
             vision_route_received = 1U;
         }
 
-#if (VISION_AUTO_HOOKS != 0U)
-        if (auto_start_delay_counter < AUTO_START_DELAY_TICKS || vision_route_received == 0U) {
+        if (auto_start_delay_counter < AUTO_START_DELAY_TICKS) {
             stop_chassis();
             return;
         }
-#else
-        if (auto_start_delay_counter < AUTO_START_DELAY_TICKS) {
+#if (VISION_AUTO_HOOKS != 0U)
+        if (vision_route_received == 0U) {
             stop_chassis();
             return;
         }
@@ -180,10 +181,12 @@ static void run_auto_mission_step(void)
                             &track_command);
     g_robot_status.track_stage = (uint8_t)track_command.stage;
 
-    /* 经过三岔路口时自动收臂，保持 4 号夹爪夹紧积木 */
-    if (fork_arm_folded == 0U && track_command.fork_reached != 0U) {
-        fork_arm_folded = 1U;
-        app_arm_preset_hold_claw(ARM_PRESET_MS);
+    /* 经过三岔路口时自动收臂，同时将 4 号夹爪收紧至标定脉宽 */
+    if (fork_arm_folded == 0U) {
+        if (track_command.fork_reached != 0U) {
+            fork_arm_folded = 1U;
+            app_arm_preset_with_claw(ARM_FORK_CLAW_PWM, ARM_PRESET_MS);
+        }
     }
 
     if (track_command.mission_finished != 0U) {
@@ -266,8 +269,10 @@ void App_Robot_Step_10ms(void)
     }
     cooldown_ready = (uint8_t)(mode_key_cooldown == 0U);
 
-    if (lora_online != 0U && (key_bits & LORA_KEY_MODE) != 0U) {
-        mode_key_pressed = 1U;
+    if (lora_online != 0U) {
+        if ((key_bits & LORA_KEY_MODE) != 0U) {
+            mode_key_pressed = 1U;
+        }
     }
 
     if (confirm_button_press(mode_key_pressed,
@@ -283,8 +288,12 @@ void App_Robot_Step_10ms(void)
         mode_key_cooldown = MODE_COOLDOWN_TICKS;
     }
 
-    if (current_mode == ROBOT_MODE_MANUAL && lora_online != 0U) {
-        preset_key_pressed = (uint8_t)((key_bits & LORA_KEY_PRESET) != 0U);
+    if (current_mode == ROBOT_MODE_MANUAL) {
+        if (lora_online != 0U) {
+            if ((key_bits & LORA_KEY_PRESET) != 0U) {
+                preset_key_pressed = 1U;
+            }
+        }
     }
     if (confirm_button_press(preset_key_pressed,
                              1U,

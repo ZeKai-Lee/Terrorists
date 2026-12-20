@@ -32,6 +32,9 @@
  * 第二部分：各赛道阶段里程与速度调参区（单位已标注，均基于实车标定）
  * ============================================================================ */
 
+/* 通用事件连续消抖确认拍数（10ms/拍，用于三岔/分岔/虚线/终点判定） */
+#define TRACK_EVENT_CONFIRM_TICKS       2U
+
 /* 1. 起跑区与三岔路口 */
 #define FORK_DETECT_MIN_MM              80.0f   /* 出发至少走多少后才允许识别三岔横杠 */
 #define FORK_ROUTE2_STRAIGHT_MM         60.0f   /* 2 号路直行跨过三岔横杠的距离 (mm) */
@@ -99,7 +102,7 @@
 /* 7. 出圆至隧道段（含两次 90 度弯与隧道盲区直行保护） */
 #define TUNNEL_CRUISE_RPM               125.0f  /* 常规段前进速度 (RPM) */
 #define TUNNEL_RECOVER_RPM              90.0f   /* 急转与回正角速度 (RPM) */
-#define TUNNEL_LIGHT_CHECK_MM           120.0f  /* 第一次弯后直行 12cm 处停等红绿灯 */
+#define TUNNEL_LIGHT_CHECK_MM           200.0f  /* 第一次弯后直行 20cm 处停等红绿灯 */
 #define TUNNEL_SHADOW_END_MM            1180.0f /* 隧道阴影保护结束里程 (mm) */
 #define TUNNEL_TURN_GAP_MM              600.0f  /* 两次 90 度弯之间的最小间隔里程 (mm) */
 #define TUNNEL_MAX_MM                   1650.0f /* 隧道段最大兜底里程 (mm) */
@@ -113,10 +116,10 @@
 
 /* 9. 终点 ⊥ 自动搭建标定参数（到达 T 停 1s -> 倒车 -> 转 180 度 -> 向前找线纠偏 -> 倒车进区 -> 停稳松爪） */
 #define FINISH_ARRIVE_HOLD_TICKS        100U    /* 第 0 步：到达 T 字终点后静止停稳 1.0 秒 */
-#define FINISH_BACK1_MM                 50.0f  /* 第 1 步：倒车离开横杠距离 (mm) */
+#define FINISH_BACK1_MM                 100.0f  /* 第 1 步：倒车离开横杠距离 (mm) */
 #define FINISH_BACK1_RPM                45.0f   /* 第 1 步：慢速倒车速度 (RPM) */
-#define FINISH_SPIN_YAW_PULSES          3600.0f /* 第 2 步：原地旋转 180 度累计转向脉冲（75 RPM 标定） */
-#define FINISH_SPIN_RPM                 75.0f   /* 第 2 步：原地旋转速度 (RPM，避免低速滚子打滑) */
+#define FINISH_SPIN_YAW_PULSES          3600.0f /* 第 2 步：原地旋转 180 度累计转向脉冲 */
+#define FINISH_SPIN_RPM                 90.0f   /* 第 2 步：原地旋转速度 (RPM) */
 #define FINISH_ALIGN_FWD_MM             50.0f  /* 第 3 步：转完后向前找线纠偏距离 (mm) */
 #define FINISH_ALIGN_BASE_RPM           42.0f   /* 第 3 步：向前找线纠偏基础速度 (RPM) */
 #define FINISH_ALIGN_MIN_RPM            22.0f   /* 第 3 步：向前纠偏大偏差最低速度 (RPM) */

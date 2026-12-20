@@ -1,16 +1,17 @@
 #include "bsp_vision.h"
 #include "usart.h"
 #include "dma.h"
-#include <string.h>
 
 extern DMA_HandleTypeDef hdma_usart2_rx;
 
 #define VISION_RX_BUF_SIZE  256U
 
+static const VisionFrame_t empty_frame = {0};
+
 static uint8_t dma_buf[VISION_RX_BUF_SIZE];
-static VisionFrame_t raw_frame;
+static volatile VisionFrame_t raw_frame;
 static uint8_t vis_stage = 1U;      /* 1=车牌识别, 2=红绿灯识别 */
-static uint8_t rx_en = 0U;
+static volatile uint8_t rx_en = 0U;
 
 static void start_rx(void)
 {
@@ -20,7 +21,7 @@ static void start_rx(void)
 
 void bsp_vision_init(uint8_t send_banner)
 {
-    memset(&raw_frame, 0, sizeof(raw_frame));
+    raw_frame = empty_frame;
     vis_stage = 1U;
     rx_en = 0U;
     if (send_banner != 0U) {
@@ -37,11 +38,16 @@ void bsp_vision_reset(void)
 
 void bsp_vision_on_idle(uint16_t size)
 {
-    if (!rx_en) {
+    if (rx_en == 0U) {
         return;
     }
     if (size >= VISION_FRAME_LEN) {
-        alg_vision_parse(dma_buf, size, &raw_frame);
+        if (size <= VISION_RX_BUF_SIZE) {
+            VisionFrame_t parsed_frame;
+            if (alg_vision_parse(dma_buf, size, &parsed_frame) != 0U) {
+                raw_frame = parsed_frame;
+            }
+        }
     }
     start_rx();
 }
@@ -52,7 +58,7 @@ void bsp_vision_on_err(void)
     __HAL_UART_CLEAR_FEFLAG(&huart2);
     __HAL_UART_CLEAR_NEFLAG(&huart2);
     HAL_UART_AbortReceive(&huart2);
-    if (rx_en) {
+    if (rx_en != 0U) {
         start_rx();
     }
 }
@@ -94,7 +100,7 @@ void bsp_vision_rx_enable(uint8_t en)
     if (en != 0U) {
         HAL_UART_AbortReceive(&huart2);
         __disable_irq();
-        memset(&raw_frame, 0, sizeof(raw_frame));
+        raw_frame = empty_frame;
         __enable_irq();
         rx_en = 1U;
         start_rx();
