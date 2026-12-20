@@ -69,7 +69,8 @@ static struct {
     uint8_t dashed_in_blank;            /* 1=当前处于虚线空白区 */
     uint8_t dashed_gap_count;           /* 已越过的有效虚线空白段数量 */
     uint8_t dashed_edge_ticks;          /* 虚线进/出空白区消抖计数 */
-    uint8_t finish_place_step;          /* 终点放块动作步骤（0=倒车1，1=转180度，2=纠偏，3=倒车进区，4=结束） */
+    uint8_t finish_claw_open;           /* 1=已触发终点张开夹爪放块 */
+    uint8_t finish_place_step;          /* 终点放块步骤（0=倒车1，1=转180度，2=纠偏，3=倒车进区，4=松爪等待，5=前进脱离） */
     uint16_t finish_pause_ticks;        /* 终点放块步骤间停稳倒计时（10ms/拍） */
 } track_state;
 
@@ -114,6 +115,9 @@ static void enter_stage(Track_Stage_e next_stage)
 
     if (next_stage == TRACK_STAGE_FINISH_PLACE) {
         track_state.finish_pause_ticks = FINISH_ARRIVE_HOLD_TICKS;
+    }
+    if (next_stage == TRACK_STAGE_FINISH_STOP) {
+        track_state.finish_claw_open = 1U;
     }
 
     if (next_stage == TRACK_STAGE_TUNNEL) {
@@ -230,7 +234,7 @@ static uint8_t filter_circle_mask(uint8_t sensor_mask, uint8_t keep_inner_arc, u
     return sensor_mask;
 }
 
-/* 终点 ⊥ 自动搭建标定硬函数：停 1s -> 倒车 -> 转 180 度 -> 向前找线纠偏 -> 倒车进区 -> 停稳松爪 */
+/* 终点 ⊥ 自动搭建标定硬函数：停 1s -> 倒车 -> 转 180 度 -> 向前找线纠偏 -> 倒车进区 -> 停稳松爪 -> 前进脱离 */
 static void run_finish_place_sequence(uint8_t sensor_mask,
                                       uint8_t active_sensor_count,
                                       float forward_pulse_delta,
@@ -245,9 +249,6 @@ static void run_finish_place_sequence(uint8_t sensor_mask,
             track_state.stage_distance_pulses = 0.0f;
             track_state.finish_yaw_pulses = 0.0f;
             Alg_Track_Reset();
-            if (track_state.finish_place_step >= 4U) {
-                enter_stage(TRACK_STAGE_FINISH_STOP);
-            }
         }
         return;
     }
@@ -291,11 +292,25 @@ static void run_finish_place_sequence(uint8_t sensor_mask,
         break;
     }
 
-    default: /* 第 4 步：直线慢速倒车进入搭建区，完成后停稳切入终点松爪 */
+    case 3U: /* 第 4 步：直线慢速倒车进入搭建区，完成后停稳准备松爪 */
         step_output->vx = -WHEEL_RPM_TO_CNT(FINISH_BACK2_RPM);
         if ((-track_state.stage_distance_pulses) >= MM_TO_PULSES(FINISH_BACK2_MM)) {
             track_state.finish_place_step = 4U;
             track_state.finish_pause_ticks = FINISH_STEP_PAUSE_TICKS;
+        }
+        break;
+
+    case 4U: /* 第 5 步：原地松开夹爪，并等待舵机完全张开 */
+        track_state.finish_claw_open = 1U;
+        track_state.finish_place_step = 5U;
+        track_state.finish_pause_ticks = FINISH_CLAW_OPEN_WAIT_TICKS;
+        break;
+
+    default: /* 第 6 步：松爪后纯直线前进脱离放块区，到达距离后彻底停车 */
+        step_output->vx = WHEEL_RPM_TO_CNT(FINISH_LEAVE_FWD_RPM);
+        if (track_state.stage_distance_pulses >= MM_TO_PULSES(FINISH_LEAVE_FWD_MM)) {
+            step_output->vx = 0.0f;
+            enter_stage(TRACK_STAGE_FINISH_STOP);
         }
         break;
     }
@@ -747,7 +762,7 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
         break;
     }
 
-    /* 阶段 9：终点 ⊥ 自动搭建标定序列（停 1s -> 倒车 -> 转 180 度 -> 向前纠偏 -> 倒车进区 -> 松爪） */
+    /* 阶段 9：终点 ⊥ 自动搭建标定序列（停 1s -> 倒车 -> 转 180 度 -> 向前纠偏 -> 倒车进区 -> 停稳松爪 -> 前进脱离） */
     case TRACK_STAGE_FINISH_PLACE:
         run_finish_place_sequence(sensor_mask,
                                   active_sensor_count,
@@ -763,6 +778,7 @@ void App_AutoTrack_Step_10ms(uint8_t sensor_mask,
 
     command_out->stage = track_state.stage;
     command_out->fork_reached = track_state.fork_reached;
+    command_out->finish_claw_open = track_state.finish_claw_open;
     command_out->mission_finished = (uint8_t)(track_state.stage == TRACK_STAGE_FINISH_STOP);
     command_out->forward_speed = step_output.vx;
     command_out->lateral_speed = lateral_speed;

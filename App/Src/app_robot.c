@@ -189,12 +189,16 @@ static void run_auto_mission_step(void)
         }
     }
 
-    if (track_command.mission_finished != 0U) {
-        stop_chassis();
-        if (finish_claw_opened == 0U) {
+    /* 倒车进搭建区停稳后张开夹爪放块（仅触发一次） */
+    if (finish_claw_opened == 0U) {
+        if (track_command.finish_claw_open != 0U) {
             finish_claw_opened = 1U;
             app_arm_open_claw(ARM_CLAW_OPEN_PWM, ARM_CLAW_OPEN_TIME_MS);
         }
+    }
+
+    if (track_command.mission_finished != 0U) {
+        stop_chassis();
 #if (AUTO_FINISH_ALLOW_MANUAL_ARM != 0U)
         run_manual_arm();
 #endif

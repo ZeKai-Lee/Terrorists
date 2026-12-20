@@ -15,14 +15,14 @@
 #define ROUTE_3_S_CURVE                 3U  /* 3 号路：S 型曲线 */
 
 /* 默认比赛参数*/
-#define DEFAULT_FIELD_COLOR             0U
+#define DEFAULT_FIELD_COLOR             1U
 #define DEFAULT_ROUTE_ID                1U
 
 /* 切入自动模式后的发车前静止延时（10ms/拍，100U = 1.0 秒） */
 #define AUTO_START_DELAY_TICKS          100U
 
 /* 终点 ⊥ 放块动作总开关：
- *   1U = 到达终点横杠后执行「停 1s -> 倒车 -> 转 180 度 -> 向前纠偏 -> 倒车进区 -> 停车张爪」
+ *   1U = 到达终点横杠后执行「停 1s -> 倒车 -> 转 180 度 -> 向前纠偏 -> 倒车进区 -> 停稳松爪 -> 前进脱离」
  *   0U = 到达终点横杠后直接停车并张开夹爪（方便单独调试循迹时跳过转圈）
  */
 #define ENABLE_FINISH_TURN_AND_PLACE    1U
@@ -84,11 +84,11 @@
 
 /* 蓝方圆环参数（低线速 + 高曲率比，避免右前轮 RF 出力饱和与外侧探头缝隙抽搐） */
 #define BLUE_CIRCLE_EXIT_MIN_MM         (CIRCLE_LENGTH_MM * 0.55f)
-#define BLUE_CIRCLE_LOOP_BASE_RPM       28.0f
-#define BLUE_CIRCLE_LOOP_MIN_RPM        16.0f
-#define BLUE_CIRCLE_LOOP_KP_MILLI       18
-#define BLUE_CIRCLE_LOOP_FF_RPM         74.0f
-#define BLUE_CIRCLE_LOOP_MAX_VW_RPM     95.0f
+#define BLUE_CIRCLE_LOOP_BASE_RPM       45.0f
+#define BLUE_CIRCLE_LOOP_MIN_RPM        25.0f
+#define BLUE_CIRCLE_LOOP_KP_MILLI       25
+#define BLUE_CIRCLE_LOOP_FF_RPM         80.0f
+#define BLUE_CIRCLE_LOOP_MAX_VW_RPM     110.0f
 #define BLUE_CIRCLE_OUTER_GAP_TICKS     8U      /* 蓝方外侧 L1/L2 丢线宽容拍数（8 拍 = 80ms，跨过 L2-L1 探头缝隙） */
 #define BLUE_CIRCLE_OUTER_GAP_VW_RPM    40.0f   /* 蓝方外侧丢线跨缝时的贴圆顺时针转向速度 (RPM) */
 
@@ -114,19 +114,22 @@
 #define DASHED_MIN_GAP_MM               60.0f   /* 计为一段有效虚线空白的最小长度 (mm) */
 #define DASHED_MAX_BLIND_MM             320.0f  /* 单次空白盲走最大保护距离 (mm) */
 
-/* 9. 终点 ⊥ 自动搭建标定参数（到达 T 停 1s -> 倒车 -> 转 180 度 -> 向前找线纠偏 -> 倒车进区 -> 停稳松爪） */
+/* 9. 终点 ⊥ 自动搭建标定参数（到达 T 停 1s -> 倒车 -> 转 180 度 -> 向前找线纠偏 -> 倒车进区 -> 停稳松爪 -> 前进脱离） */
 #define FINISH_ARRIVE_HOLD_TICKS        100U    /* 第 0 步：到达 T 字终点后静止停稳 1.0 秒 */
 #define FINISH_BACK1_MM                 100.0f  /* 第 1 步：倒车离开横杠距离 (mm) */
 #define FINISH_BACK1_RPM                45.0f   /* 第 1 步：慢速倒车速度 (RPM) */
 #define FINISH_SPIN_YAW_PULSES          3600.0f /* 第 2 步：原地旋转 180 度累计转向脉冲 */
 #define FINISH_SPIN_RPM                 90.0f   /* 第 2 步：原地旋转速度 (RPM) */
-#define FINISH_ALIGN_FWD_MM             50.0f  /* 第 3 步：转完后向前找线纠偏距离 (mm) */
+#define FINISH_ALIGN_FWD_MM             0.0f  /* 第 3 步：转完后向前找线纠偏距离 (mm) */
 #define FINISH_ALIGN_BASE_RPM           42.0f   /* 第 3 步：向前找线纠偏基础速度 (RPM) */
 #define FINISH_ALIGN_MIN_RPM            22.0f   /* 第 3 步：向前纠偏大偏差最低速度 (RPM) */
 #define FINISH_ALIGN_KP_MILLI           55      /* 第 3 步：向前纠偏比例系数 x1000 */
 #define FINISH_ALIGN_KD_MILLI           35      /* 第 3 步：向前纠偏微分系数 x1000 */
-#define FINISH_BACK2_MM                 100.0f  /* 第 4 步：纠偏后直线倒车进搭建区距离 (mm) */
+#define FINISH_BACK2_MM                 30.0f  /* 第 4 步：纠偏后直线倒车进搭建区距离 (mm) */
 #define FINISH_BACK2_RPM                38.0f   /* 第 4 步：进区低速倒车速度 (RPM) */
+#define FINISH_CLAW_OPEN_WAIT_TICKS     110U    /* 第 5 步：松爪后原地等待时间：110 拍 = 1.10 秒（对应张爪耗时 1.0 秒） */
+#define FINISH_LEAVE_FWD_MM             50.0f   /* 第 6 步：松爪后纯直线前进脱离距离 (mm) */
+#define FINISH_LEAVE_FWD_RPM            38.0f   /* 第 6 步：松爪后低速直线前进速度 (RPM) */
 #define FINISH_STEP_PAUSE_TICKS         30U     /* 相邻动作间停稳延时：30 拍 = 0.30 秒 */
 
 #endif /* CHASSIS_ARM_COMBINED_APP_TRACK_CONFIG_H */

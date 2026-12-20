@@ -30,14 +30,15 @@ typedef enum {
     TRACK_STAGE_TUNNEL,                     /* 出圆后经隧道两次 90 度弯 */
     TRACK_STAGE_DASHED_LINE,                /* 两段 150mm 虚线盲走与终点识别 */
     TRACK_STAGE_FINISH_PLACE,               /* 终点 ⊥ 自动搭建标定序列 */
-    TRACK_STAGE_FINISH_STOP                 /* 终点停车并张开夹爪 */
+    TRACK_STAGE_FINISH_STOP                 /* 终点全部动作完成，彻底停车 */
 } Track_Stage_e;
 
 /* 自动循迹单拍输出控制量 */
 typedef struct {
     Track_Stage_e stage;                    /* 当前所处赛道阶段 */
     uint8_t fork_reached;                   /* 1=已过三岔路口（触发收臂） */
-    uint8_t mission_finished;               /* 1=已到终点准备停车放块 */
+    uint8_t finish_claw_open;               /* 1=已到位触发张开夹爪放块 */
+    uint8_t mission_finished;               /* 1=终点全部动作完成，底盘彻底停车 */
     float forward_speed;                    /* 前进速度指令，单位：脉冲/10ms */
     float lateral_speed;                    /* 横移速度指令，单位：脉冲/10ms */
     float turn_speed;                       /* 旋转角速度指令，左转为正 */
