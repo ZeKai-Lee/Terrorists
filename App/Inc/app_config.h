@@ -55,10 +55,9 @@ typedef enum {
 #define ARM_PRESET_MS                   1500U
 
 /* 自动模式夹爪标定脉宽（4 号夹爪脉宽减小为张开、增大为收紧） */
-#define ARM_FORK_CLAW_PWM               1610U               /* 三岔口自动收臂时的夹爪收紧脉宽 */
+#define ARM_FORK_CLAW_PWM               1700U               /* 三岔口自动收臂时的夹爪收紧脉宽 */
 #define ARM_CLAW_OPEN_PWM               877U                /* 终点放块时的夹爪张开脉宽 */
 #define ARM_CLAW_OPEN_TIME_MS           1000U
-#define AUTO_FINISH_ALLOW_MANUAL_ARM    0U                  /* 1U=终点张爪后允许遥控微调机械臂 */
 
 /* LoRa 遥控按键位映射（对应帧字节 frame[1]） */
 #define LORA_KEY_SPIN_CCW_MASK          0x04U               /* #1: 底盘左转 */

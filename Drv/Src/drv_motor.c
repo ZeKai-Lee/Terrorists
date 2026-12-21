@@ -1,6 +1,6 @@
 #include "drv_motor.h"
 
-/* 1U=左前轮编码器损坏时启用软替代（里程用麦轮约束反推，PWM 跟随健康轮） */
+/* 1U=左前轮编码器损坏时启用软替代 */
 #define MOTOR_LF_USE_ESTIMATED_SPEED    1U
 #define LF_FALLBACK_PWM_PER_CNT         25.0f   /* 无可用参考轮时的开环估算比例 */
 #define LF_REF_MIN_TARGET_SPEED         2.0f    /* 参考轮参与按比例换算的最小目标速度 */
@@ -13,17 +13,18 @@ typedef struct {
     float max_integral_out;
 } Motor_PidConfig_t;
 
-/* 四轮速度环实车标定 PID 参数：LF, LB, RB, RF */
+/* 四轮速度环PID参数：LF, LB, RB, RF */
 static const Motor_PidConfig_t motor_pid_table[Motor_NUM] = {
-    [Motor_LF] = {25.0f, 0.8f, 0.0f, 3500.0f},
-    [Motor_LB] = {20.0f, 0.9f, 0.0f, 3500.0f},
-    [Motor_RB] = {20.0f, 0.9f, 0.0f, 3500.0f},
-    [Motor_RF] = {25.0f, 0.8f, 0.0f, 3500.0f}
+    [Motor_LF] = {40.0f, 0.8f, 0.0f, 3500.0f},
+    [Motor_LB] = {25.0f, 0.9f, 0.0f, 3500.0f},
+    [Motor_RB] = {28.0f, 0.9f, 0.0f, 3500.0f},
+    [Motor_RF] = {30.0f, 0.8f, 0.0f, 3500.0f}
 };
 
 static Motor_Device_t motor_list[Motor_NUM];
 static float previous_target_speed[Motor_NUM];
 
+/** @brief 把单轮目标速度限制在最大转速内 */
 static float clamp_wheel_speed(float speed)
 {
     if (speed < -WHEEL_SPEED_LIMIT) {
@@ -36,12 +37,13 @@ static float clamp_wheel_speed(float speed)
 }
 
 #if (MOTOR_LF_USE_ESTIMATED_SPEED != 0U)
-/* 左前轮丢码软接管：按目标转速比例借用健康轮（优先 LB，其次 RB/RF）的当前 PWM */
+/** @brief 左前轮丢码时，按目标转速比例借用正常轮子的 PWM */
 static float estimate_lf_pwm(float lf_target)
 {
     static const Motor_ID_e healthy_motors[3] = {Motor_LB, Motor_RB, Motor_RF};
     float lf_pwm = lf_target * LF_FALLBACK_PWM_PER_CNT;
 
+    /* 优先找同侧正常轮子借 PWM，并限制缩放倍数 */
     for (uint8_t index = 0U; index < 3U; index++) {
         Motor_ID_e ref_motor = healthy_motors[index];
         float ref_target = motor_list[ref_motor].target_speed;
@@ -70,6 +72,7 @@ static float estimate_lf_pwm(float lf_target)
 }
 #endif
 
+/** @brief 单个电机 10ms 速度环 PID 计算和保护 */
 static void run_single_motor_pid(Motor_ID_e motor_id)
 {
     float target_speed = motor_list[motor_id].target_speed;
@@ -114,6 +117,7 @@ static void run_single_motor_pid(Motor_ID_e motor_id)
     previous_target_speed[motor_id] = target_speed;
 }
 
+/** @brief 初始化电机底层和四轮 PID 参数 */
 void Drv_Motor_Init(void)
 {
     Bsp_Motor_Init();
@@ -132,6 +136,7 @@ void Drv_Motor_Init(void)
     }
 }
 
+/** @brief 设置四个轮子的目标转速 */
 void Drv_Motor_Set_All_Speed(float left_front, float left_back, float right_back, float right_front)
 {
     motor_list[Motor_LF].target_speed = clamp_wheel_speed(left_front);
@@ -140,11 +145,13 @@ void Drv_Motor_Set_All_Speed(float left_front, float left_back, float right_back
     motor_list[Motor_RF].target_speed = clamp_wheel_speed(right_front);
 }
 
+/** @brief 读取指定轮子的当前速度 */
 float Drv_Motor_Get_Current_Speed(Motor_ID_e motor_id)
 {
     return motor_list[motor_id].current_speed;
 }
 
+/** @brief 10ms 四轮速度闭环，左前轮丢码时用另外三轮估算 */
 void Drv_Motor_Loop(void)
 {
     /* 先执行 3 个健康轮闭环，便于 LF 软替代直接引用本拍结果 */

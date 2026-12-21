@@ -21,11 +21,8 @@
 #define GRAYSCALE_MASK_ALL              0x1FU
 
 typedef struct {
-    uint8_t raw_level_mask;                 /* 未极性归一的原始 GPIO 掩码 */
-    uint8_t raw_black_mask;                 /* 消抖前的即时黑线掩码 */
     uint8_t mask;                           /* 消抖后的黑线掩码, bit4..bit0=L2..R2 */
     uint8_t active_cnt;                     /* 压线探头数量 0~5 */
-    uint8_t ch[GRAYSCALE_CH_NUM];           /* 各通道状态, 1=黑线 */
 } Grayscale_Data_t;
 
 void Drv_Grayscale_Init(void);

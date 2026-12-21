@@ -1,5 +1,6 @@
 #include "alg_mecanum.h"
 
+/** @brief 取浮点数绝对值 */
 static float absf(float v)
 {
     if (v < 0.0f) {
@@ -16,6 +17,7 @@ static float absf(float v)
  */
 void Mecanum_Calculate(float vx, float vy, float vw, float max_wheel_speed, Mecanum_Wheel_Speed_t *out)
 {
+    /* 麦轮逆解算，算出四个轮子的目标速度 */
     float lf = vx - vy + vw;
     float lb = vx + vy + vw;
     float rb = vx - vy - vw;
@@ -35,6 +37,7 @@ void Mecanum_Calculate(float vx, float vy, float vw, float max_wheel_speed, Meca
         maxVal = absf(rf);
     }
 
+    /* 有轮子超限时四轮一起按比例缩小，防止跑偏 */
     if (maxVal > max_wheel_speed)
     {
         float scale = max_wheel_speed / maxVal;

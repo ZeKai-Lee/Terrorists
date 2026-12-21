@@ -4,6 +4,7 @@ static Grayscale_Data_t gray_data;
 static uint8_t deb_cnt[GRAYSCALE_CH_NUM];
 static uint8_t enabled = 0U;
 
+/** @brief 更新有效黑线掩码并统计压线数 */
 static void sync_fields(uint8_t mask)
 {
     uint8_t cnt = 0U;
@@ -12,15 +13,13 @@ static void sync_fields(uint8_t mask)
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
         uint8_t bit = (uint8_t)(1U << (((uint8_t)GRAYSCALE_CH_NUM - 1U) - i));
         if ((mask & bit) != 0U) {
-            gray_data.ch[i] = 1U;
             cnt++;
-        } else {
-            gray_data.ch[i] = 0U;
         }
     }
     gray_data.active_cnt = cnt;
 }
 
+/** @brief 按黑白电平极性转成黑线掩码 */
 static uint8_t to_black_mask(uint8_t raw_level)
 {
     if (DRV_GRAYSCALE_BLACK_LEVEL == 1U) {
@@ -29,11 +28,10 @@ static uint8_t to_black_mask(uint8_t raw_level)
     return (uint8_t)((~raw_level) & GRAYSCALE_MASK_ALL);
 }
 
+/** @brief 停止灰度采样并清空数据 */
 void Drv_Grayscale_Deinit(void)
 {
     enabled = 0U;
-    gray_data.raw_level_mask = 0U;
-    gray_data.raw_black_mask = 0U;
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
         deb_cnt[i] = 0U;
     }
@@ -49,8 +47,6 @@ void Drv_Grayscale_Init(void)
     Drv_Grayscale_Deinit();
     raw = Bsp_Grayscale_Read_Raw_Mask();
     blk = to_black_mask(raw);
-    gray_data.raw_level_mask = raw;
-    gray_data.raw_black_mask = blk;
     sync_fields(blk);
     enabled = 1U;
 }
@@ -69,9 +65,8 @@ void Drv_Grayscale_Update(void)
     raw = Bsp_Grayscale_Read_Raw_Mask();
     blk = to_black_mask(raw);
     next = gray_data.mask;
-    gray_data.raw_level_mask = raw;
-    gray_data.raw_black_mask = blk;
 
+    /* 5 路各自独立消抖，互相不干扰 */
     for (uint8_t i = 0U; i < (uint8_t)GRAYSCALE_CH_NUM; i++) {
         uint8_t bit = (uint8_t)(1U << (((uint8_t)GRAYSCALE_CH_NUM - 1U) - i));
         if (((blk ^ gray_data.mask) & bit) == 0U) {
@@ -90,6 +85,7 @@ void Drv_Grayscale_Update(void)
     }
 }
 
+/** @brief 获取消抖后的灰度数据 */
 void Drv_Grayscale_Get_Data(Grayscale_Data_t *out_data)
 {
     if (out_data != 0) {

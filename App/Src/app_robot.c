@@ -16,8 +16,6 @@ static uint8_t auto_start_gate_passed = 0U;
 static uint8_t vision_route_received = 0U;
 static uint8_t fork_arm_folded = 0U;
 static uint8_t finish_claw_opened = 0U;
-static uint8_t synced_field_color = DEFAULT_FIELD_COLOR;
-static uint8_t synced_route = DEFAULT_ROUTE_ID;
 static uint8_t mode_key_cooldown = 0U;
 static uint8_t mode_key_confirm_ticks = 0U;
 static uint8_t mode_key_latched = 0U;
@@ -26,11 +24,13 @@ static uint8_t preset_key_latched = 0U;
 static float forward_pulse_delta = 0.0f;
 static float turn_pulse_delta = 0.0f;
 
+/** @brief 四个轮子目标速度清零停车 */
 static void stop_chassis(void)
 {
     Drv_Motor_Set_All_Speed(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+/** @brief 把三轴速度解算后发给四个电机 */
 static void drive_chassis_xyw(float forward_speed, float lateral_speed, float turn_speed, float speed_limit)
 {
     Mecanum_Wheel_Speed_t wheel_speed;
@@ -39,7 +39,7 @@ static void drive_chassis_xyw(float forward_speed, float lateral_speed, float tu
     Drv_Motor_Set_All_Speed(wheel_speed.lf, wheel_speed.lb, wheel_speed.rb, wheel_speed.rf);
 }
 
-/* 手动模式底盘控制：读取 LoRa 左摇杆和自转按键，遥控掉线时立即停车 */
+/** @brief 手动模式底盘控制，遥控掉线就停车 */
 static void run_manual_chassis(void)
 {
     float forward_speed = 0.0f;
@@ -69,6 +69,7 @@ static void run_manual_chassis(void)
     drive_chassis_xyw(forward_speed, lateral_speed, turn_speed, WHEEL_SPEED_LIMIT);
 }
 
+/** @brief 手动模式机械臂控制 */
 static void run_manual_arm(void)
 {
     uint8_t key_bits = 0U;
@@ -79,7 +80,7 @@ static void run_manual_arm(void)
     app_arm_task(key_bits, joy_right_x, joy_right_y);
 }
 
-/* 按键连续按下 2 拍且冷却允许时触发一次并锁存，防止单次按住重复切换 */
+/** @brief 按键连按 2 拍确认并锁存，松手前不重复触发 */
 static uint8_t confirm_button_press(uint8_t is_pressed,
                                     uint8_t allow_trigger,
                                     uint8_t *press_ticks,
@@ -107,6 +108,7 @@ static uint8_t confirm_button_press(uint8_t is_pressed,
     return 0U;
 }
 
+/** @brief 进自动模式前初始化视觉、灰度和循迹 */
 static void init_auto_mission(void)
 {
     App_VisionHook_StartAuto();
@@ -118,25 +120,10 @@ static void init_auto_mission(void)
     auto_start_delay_counter = 0U;
     auto_start_gate_passed = 0U;
     vision_route_received = 0U;
-    synced_field_color = g_robot_status.field_color;
-    synced_route = g_robot_status.selected_route;
     g_robot_status.track_stage = (uint8_t)TRACK_STAGE_LEAVE_START;
 }
 
-static void sync_watch_track_settings(void)
-{
-    if (g_robot_status.field_color != synced_field_color) {
-        App_AutoTrack_SetFieldColor((Field_Color_e)g_robot_status.field_color);
-        synced_field_color = g_robot_status.field_color;
-    }
-
-    if (g_robot_status.selected_route != synced_route) {
-        App_AutoTrack_SetRoute((Track_Route_e)g_robot_status.selected_route);
-        synced_route = g_robot_status.selected_route;
-    }
-}
-
-/* 自动模式单拍执行：先通过发车延时与视觉车牌闸门，随后推进全流程循迹与机械臂联动 */
+/** @brief 自动模式 10ms 主逻辑：等发车、跑循迹、联动机械臂 */
 static void run_auto_mission_step(void)
 {
     Grayscale_Data_t grayscale_data;
@@ -144,7 +131,6 @@ static void run_auto_mission_step(void)
 
     Drv_Grayscale_Update();
     Drv_Grayscale_Get_Data(&grayscale_data);
-    sync_watch_track_settings();
 
     /* 发车闸门：满 1.0 秒；开启视觉联动时还需收到有效车牌（1/2/3）后才发车 */
     if (auto_start_gate_passed == 0U) {
@@ -155,7 +141,6 @@ static void run_auto_mission_step(void)
         }
         if (App_VisionHook_TrySelectRoute(&vision_route) != 0U) {
             App_AutoTrack_SetRoute((Track_Route_e)vision_route);
-            synced_route = vision_route;
             g_robot_status.selected_route = vision_route;
             vision_route_received = 1U;
         }
@@ -182,26 +167,19 @@ static void run_auto_mission_step(void)
     g_robot_status.track_stage = (uint8_t)track_command.stage;
 
     /* 经过三岔路口时自动收臂，同时将 4 号夹爪收紧至标定脉宽 */
-    if (fork_arm_folded == 0U) {
-        if (track_command.fork_reached != 0U) {
-            fork_arm_folded = 1U;
-            app_arm_preset_with_claw(ARM_FORK_CLAW_PWM, ARM_PRESET_MS);
-        }
+    if (fork_arm_folded == 0U && track_command.fork_reached != 0U) {
+        fork_arm_folded = 1U;
+        app_arm_preset_with_claw(ARM_FORK_CLAW_PWM, ARM_PRESET_MS);
     }
 
     /* 倒车进搭建区停稳后张开夹爪放块（仅触发一次） */
-    if (finish_claw_opened == 0U) {
-        if (track_command.finish_claw_open != 0U) {
-            finish_claw_opened = 1U;
-            app_arm_open_claw(ARM_CLAW_OPEN_PWM, ARM_CLAW_OPEN_TIME_MS);
-        }
+    if (finish_claw_opened == 0U && track_command.finish_claw_open != 0U) {
+        finish_claw_opened = 1U;
+        app_arm_open_claw(ARM_CLAW_OPEN_PWM, ARM_CLAW_OPEN_TIME_MS);
     }
 
     if (track_command.mission_finished != 0U) {
         stop_chassis();
-#if (AUTO_FINISH_ALLOW_MANUAL_ARM != 0U)
-        run_manual_arm();
-#endif
         return;
     }
 
@@ -211,6 +189,7 @@ static void run_auto_mission_step(void)
                       track_command.max_wheel_speed);
 }
 
+/** @brief 切换手动或自动模式并停车复位 */
 void App_Robot_SetMode(Robot_Mode_e mode)
 {
     current_mode = mode;
@@ -233,6 +212,7 @@ void App_Robot_SetMode(Robot_Mode_e mode)
     g_robot_status.run_mode = (uint8_t)current_mode;
 }
 
+/** @brief 整车上电初始化 */
 void App_Robot_Init(void)
 {
     g_robot_status.run_mode = (uint8_t)ROBOT_DEFAULT_MODE;
@@ -247,6 +227,7 @@ void App_Robot_Init(void)
     App_Robot_SetMode(ROBOT_DEFAULT_MODE);
 }
 
+/** @brief 10ms 主调度：读遥控、切模式并跑当前任务 */
 void App_Robot_Step_10ms(void)
 {
     uint8_t preset_triggered = 0U;
@@ -260,14 +241,7 @@ void App_Robot_Step_10ms(void)
     key_bits = Drv_Lora_Get_KeyBits();
     lora_online = Drv_Lora_Is_Online();
 
-    if (g_robot_status.run_mode != (uint8_t)current_mode) {
-        if (g_robot_status.run_mode <= (uint8_t)ROBOT_MODE_AUTO_MISSION) {
-            App_Robot_SetMode((Robot_Mode_e)g_robot_status.run_mode);
-        } else {
-            g_robot_status.run_mode = (uint8_t)current_mode;
-        }
-    }
-
+    /* #8 键切换手自动模式，带防抖和冷却 */
     if (mode_key_cooldown > 0U) {
         mode_key_cooldown--;
     }
@@ -307,6 +281,7 @@ void App_Robot_Step_10ms(void)
         app_arm_preset(ARM_PRESET_MS);
     }
 
+    /* 根据当前模式跑自动任务或手动控制 */
     if (current_mode == ROBOT_MODE_AUTO_MISSION) {
         run_auto_mission_step();
     } else {
@@ -319,6 +294,7 @@ void App_Robot_Step_10ms(void)
     app_arm_tick();
 }
 
+/** @brief 电机闭环后用四轮实测速度算直行和转向增量 */
 void App_Robot_PostLoop_10ms(void)
 {
     float left_front_speed;
@@ -335,6 +311,7 @@ void App_Robot_PostLoop_10ms(void)
     right_back_speed = Drv_Motor_Get_Current_Speed(Motor_RB);
     right_front_speed = Drv_Motor_Get_Current_Speed(Motor_RF);
 
+    /* 用四轮实测速度算直行和转向的脉冲增量 */
     forward_pulse_delta = 0.25f * (left_front_speed + left_back_speed + right_back_speed + right_front_speed);
     turn_pulse_delta = 0.25f * (left_front_speed + left_back_speed - right_back_speed - right_front_speed);
 }

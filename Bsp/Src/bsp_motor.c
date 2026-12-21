@@ -64,7 +64,7 @@ static uint8_t edge_event_index = 0U;
 static uint32_t cycle_start_bsrr = 0U;
 static uint16_t next_wake_tick_us = SOFT_PWM_PERIOD_US;
 
-/* 将有效指令 [MOTOR_PWM_DEADZONE, BSP_MAX_PWM] 线性映射到 [min_start_pwm, BSP_MAX_PWM] */
+/** @brief 把有效 PWM 映射到起转死区以上，消除低速不转 */
 static float map_pwm_with_deadzone(float magnitude, float min_start_pwm)
 {
     float numerator = (magnitude - MOTOR_PWM_DEADZONE) * (BSP_MAX_PWM - min_start_pwm);
@@ -77,7 +77,7 @@ static float map_pwm_with_deadzone(float magnitude, float min_start_pwm)
     return mapped_pwm;
 }
 
-/* 更新某一路软 PWM 的影子配置，通知 TIM7 在下一个周期起点重建事件表 */
+/** @brief 更新一路软 PWM 的配置，等下一周期生效 */
 static void set_soft_pwm_channel(Motor_ID_e motor_id, SoftPwm_Mode_e mode, float mapped_pwm)
 {
     SoftPwm_Channel_t channel_cfg;
@@ -102,13 +102,14 @@ static void set_soft_pwm_channel(Motor_ID_e motor_id, SoftPwm_Mode_e mode, float
         }
     }
 
+    /* 关中断改配置，防止 TIM7 读到一半 */
     __disable_irq();
     soft_pwm_shadow[motor_id] = channel_cfg;
     shadow_needs_rebuild = 1U;
     __enable_irq();
 }
 
-/* 根据影子配置生成本周期起始电平与按时间排序的 BSRR 翻转事件表 */
+/** @brief 按当前配置排出本周期的引脚翻转时间表 */
 static void rebuild_soft_pwm_events(void)
 {
     SoftPwm_Event_t raw_events[Motor_NUM];
@@ -165,6 +166,7 @@ static void rebuild_soft_pwm_events(void)
     shadow_needs_rebuild = 0U;
 }
 
+/** @brief 开始新的软 PWM 周期并输出起始电平 */
 static void start_soft_pwm_cycle(void)
 {
     edge_event_index = 0U;
@@ -174,6 +176,7 @@ static void start_soft_pwm_cycle(void)
     GPIOB->BSRR = cycle_start_bsrr;
 }
 
+/** @brief 初始化电机 PWM、编码器和 TIM7 软 PWM */
 void Bsp_Motor_Init(void)
 {
     for (uint8_t index = 0U; index < (uint8_t)Motor_NUM; index++) {
@@ -210,6 +213,7 @@ void Bsp_Motor_Init(void)
     TIM7->CR1 |= TIM_CR1_CEN;
 }
 
+/** @brief 电机短接刹车（IN1 和 IN2 都拉高） */
 void Bsp_Motor_Brake(Motor_ID_e motor_id)
 {
     set_soft_pwm_channel(motor_id, SOFT_PWM_STATIC_1, 0.0f);
@@ -221,6 +225,7 @@ void Bsp_Motor_Brake(Motor_ID_e motor_id)
                           (uint32_t)BSP_MAX_PWM);
 }
 
+/** @brief 设置单路电机 PWM，正反转都走慢衰减 */
 void Bsp_Motor_Set_PWM(Motor_ID_e motor_id, float pwm_value)
 {
     float min_start_pwm;
@@ -260,6 +265,7 @@ void Bsp_Motor_Set_PWM(Motor_ID_e motor_id, float pwm_value)
     }
 }
 
+/** @brief TIM7 软 PWM 中断，按时间表翻转 IN2 引脚 */
 void Bsp_Motor_TIM7_IRQHandler(void)
 {
     uint16_t current_tick_us;
@@ -272,12 +278,14 @@ void Bsp_Motor_TIM7_IRQHandler(void)
     }
     TIM7->SR = 0U;
 
+    /* 加上当前 CNT 补上进中断的延迟，满周期就开新一轮 */
     current_tick_us = (uint16_t)(next_wake_tick_us + (uint16_t)TIM7->CNT);
     if (current_tick_us >= SOFT_PWM_PERIOD_US) {
         current_tick_us = 0U;
         start_soft_pwm_cycle();
     }
 
+    /* 把 6us 内要翻转的引脚一起处理，避免连续进中断 */
     edge_window_us = (uint16_t)(current_tick_us + (SOFT_PWM_MIN_EDGE_US - 1U));
     while (edge_event_index < edge_event_count) {
         if (edge_event_list[edge_event_index].tick_us > edge_window_us) {
@@ -310,6 +318,7 @@ void Bsp_Motor_TIM7_IRQHandler(void)
         }
     }
 
+    /* 算好到下次翻转的等待时间，直接重装 ARR */
     wait_us = (uint16_t)(target_tick_us - current_tick_us);
     next_wake_tick_us = target_tick_us;
     TIM7->ARR = (uint16_t)(wait_us - 1U);
@@ -317,8 +326,10 @@ void Bsp_Motor_TIM7_IRQHandler(void)
     TIM7->SR = 0U;
 }
 
+/** @brief 读取并清零编码器脉冲数，向前为正 */
 float Bsp_Motor_Read_Speed(Motor_ID_e motor_id)
 {
+    /* 转成 int16_t，反转向下溢出正好是负数 */
     int16_t pulse_delta = (int16_t)__HAL_TIM_GET_COUNTER(motor_hardware_table[motor_id].encoder_timer);
     __HAL_TIM_SET_COUNTER(motor_hardware_table[motor_id].encoder_timer, 0);
     return (float)(pulse_delta * motor_hardware_table[motor_id].encoder_polarity);

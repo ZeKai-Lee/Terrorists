@@ -27,6 +27,7 @@ static struct {
     float blind_target;
 } trk;
 
+/** @brief 取浮点数绝对值 */
 static float absf(float v)
 {
     if (v < 0.0f) {
@@ -35,6 +36,7 @@ static float absf(float v)
     return v;
 }
 
+/** @brief 把浮点数限制在 [lo, hi] 之间 */
 static float clampf(float v, float lo, float hi)
 {
     if (v < lo) {
@@ -46,6 +48,7 @@ static float clampf(float v, float lo, float hi)
     return v;
 }
 
+/** @brief 把整数限制在 [lo, hi] 之间 */
 static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
 {
     if (v < lo) {
@@ -57,6 +60,7 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
     return v;
 }
 
+/** @brief 判断扫线是否已经回到黑线附近 */
 static uint8_t is_centered(uint8_t mask, int8_t spin)
 {
     if ((mask & GRAYSCALE_BIT_M) != 0U) {
@@ -128,6 +132,7 @@ static void update_corner(uint8_t mask, const Track_Config_t *cfg)
     }
 }
 
+/** @brief 开始一次拐角前冲或原地转弯 */
 static void begin_turn(int8_t spin, float adv, float blind)
 {
     trk.spin = -1;
@@ -146,6 +151,7 @@ static void begin_turn(int8_t spin, float adv, float blind)
     }
 }
 
+/** @brief 加载默认的循迹参数 */
 void Alg_Track_Get_Default_Config(Track_Config_t *cfg)
 {
     *cfg = (Track_Config_t){
@@ -164,31 +170,37 @@ void Alg_Track_Get_Default_Config(Track_Config_t *cfg)
     };
 }
 
+/** @brief 初始化循迹算法 */
 void Alg_Track_Init(void)
 {
     Alg_Track_Reset();
 }
 
+/** @brief 清空循迹历史状态 */
 void Alg_Track_Reset(void)
 {
     memset(&trk, 0, sizeof(trk));
 }
 
+/** @brief 清零起步加速斜坡，停完再走不冲车 */
 void Alg_Track_Reset_Ramp(void)
 {
     trk.last_vx = 0.0f;
 }
 
+/** @brief 手动触发一次前冲加盲转（三岔变道用） */
 void Alg_Track_Start_Turn(int8_t spin_dir, float adv_pulses, float blind_pulses)
 {
     begin_turn(spin_dir, adv_pulses, blind_pulses);
 }
 
+/** @brief 判断当前是不是正在转弯或找线 */
 uint8_t Alg_Track_Is_Busy(void)
 {
     return trk.state != TRACK_STATE_FOLLOW;
 }
 
+/** @brief 10ms 跑一次循迹算法，算出前进和转向速度 */
 void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
                     const Track_Config_t *cfg, Track_Output_t *out)
 {
@@ -210,6 +222,7 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
 
     switch (trk.state) {
     case TRACK_STATE_CORNER_ADVANCE:
+        /* 先往前冲一段，让车身中心对准拐角再转 */
         trk.phase_p += fwd_delta;
         vx = creep;
         if (trk.phase_p >= trk.adv_target) {
@@ -221,6 +234,7 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
         break;
 
     case TRACK_STATE_SHARP_TURN:
+        /* 盲转避开旧线，转够角度后降速扫新线 */
         trk.phase_p += absf(turn_delta);
         vw = (float)trk.spin * cfg->recover_vw;
         if (trk.phase_p >= trk.blind_target) {
@@ -236,6 +250,7 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
         break;
 
     case TRACK_STATE_LOST_RECOVER: {
+        /* 丢线后按上次偏离方向原地找线 */
         uint8_t found = (cnt > 0U);
         trk.phase_p += absf(turn_delta);
         if (cfg->sharp_turn_en) {
@@ -267,6 +282,7 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
             }
             trk.prev_err = err;
             trk.has_prev = 1U;
+            /* 算 PD 转向，偏差越大前进越慢 */
             vw = (float)(err * cfg->kp_milli + d_err * cfg->kd_milli) / 1000.0f;
             rem = 1.0f - absf((float)err) / (float)TRACK_MAX_POS;
             vx = clampf(cfg->min_vx + (base_vx - cfg->min_vx) * (rem * rem), 0.0f, cap);
@@ -276,6 +292,8 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
             vx = creep;
             break;
         }
+
+        /* 丢线先缓行过渡，满 3 拍再转弯或找线 */
         if (trk.loss_cnt < TRACK_LOSS_TICKS) {
             trk.loss_cnt++;
         }
@@ -315,6 +333,7 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
         break;
     }
 
+    /* 限制单拍加速幅度，起步更稳 */
     if (vx > 0.0f && vx > trk.last_vx + TRACK_VX_STEP) {
         vx = trk.last_vx + TRACK_VX_STEP;
     }
@@ -323,8 +342,6 @@ void Alg_Track_Step(uint8_t mask, float fwd_delta, float turn_delta,
         .vx = vx,
         .vw = vw,
         .err = err,
-        .last_valid_err = trk.last_err,
-        .corner_flag = trk.corner,
         .state = trk.state
     };
 }

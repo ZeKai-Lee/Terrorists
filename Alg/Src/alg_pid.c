@@ -19,16 +19,19 @@ float PID_Calc(PID_Typedef *pid, float fdb, float set)
     pid->error[1] = pid->error[0];
     pid->error[0] = pid->set - pid->fdb;
 
+    /* 算比例、积分和微分三项 */
     pid->Pout = pid->Kp * pid->error[0];
     pid->Iout += pid->Ki * pid->error[0];
     pid->Dout = pid->Kd * (pid->error[0] - pid->error[1]);
 
+    /* 积分限幅，防止饱和 */
     if (pid->Iout > pid->max_iout) {
         pid->Iout = pid->max_iout;
     } else if (pid->Iout < -pid->max_iout) {
         pid->Iout = -pid->max_iout;
     }
 
+    /* 总输出限幅 */
     pid->out = pid->Pout + pid->Iout + pid->Dout;
     if (pid->out > pid->max_out) {
         pid->out = pid->max_out;

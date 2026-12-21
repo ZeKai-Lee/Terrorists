@@ -35,8 +35,6 @@ typedef struct {
     float vx;                       /* 前后速度，向前为正 */
     float vw;                       /* 旋转角速度，左转为正 */
     int32_t err;                    /* 当前偏差，0.1mm，正值表示线在左侧 */
-    int32_t last_valid_err;         /* 丢线前最后一次有效偏差 */
-    int8_t corner_flag;             /* 拐角标记: -1=左拐, +1=右拐, 0=无 */
     Track_State_e state;            /* 当前循迹子状态 */
 } Track_Output_t;
 
